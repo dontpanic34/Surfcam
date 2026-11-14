@@ -1,5 +1,7 @@
 # SurfCam — ce que l'appli doit faire
 
+> **Reprise d'une session** : lire d'abord `docs/HANDOFF-SurfCam-V2.md` (état, décisions, mesures, ce qu'il reste à faire).
+
 Version 2 du 10/11/2026, rédigée avec l'utilisateur. C'est la référence : toute décision de conception s'y rapporte.
 
 ## But
