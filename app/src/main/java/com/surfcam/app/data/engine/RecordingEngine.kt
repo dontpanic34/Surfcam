@@ -798,6 +798,22 @@ class RecordingEngine(private val context: Context) {
             }
 
             override fun onError(message: String) {
+                // Le témoin large est la nouveauté la moins sûre : si la caméra tombe en erreur alors qu'il était demandé, on
+                // relance une fois la session sans lui avant d'abandonner.
+                val opts = lastOptions
+                if (witnessSurface != null && opts != null && opts.wideWitness) {
+                    SessionLog.ev("témoin", "erreur caméra avec le témoin large ($message) : nouvel essai sans le témoin")
+                    val rotation = lastRotation
+                    Thread({
+                        synchronized(this@RecordingEngine) {
+                            releaseCamera()
+                            teardownPipeline()
+                            _state.update { it.copy(phase = Phase.IDLE) }
+                            start(rotation, opts.copy(wideWitness = false))
+                        }
+                    }, "witness-restart").start()
+                    return
+                }
                 fail(message)
             }
         })
@@ -1255,6 +1271,9 @@ class RecordingEngine(private val context: Context) {
     }
 
     private fun fail(message: String) {
+        // L'erreur va aussi au rapport : sans cela, une session qui ne démarre pas ne laisse aucune trace exploitable.
+        SessionLog.ev("ERREUR", message)
+        Trail.mark("ERREUR $message")
         _state.update { it.copy(phase = Phase.ERROR, message = message, clipActive = false) }
     }
 

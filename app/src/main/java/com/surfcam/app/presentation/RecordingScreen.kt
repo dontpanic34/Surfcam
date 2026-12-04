@@ -365,7 +365,8 @@ private fun Viewfinder(engine: RecordingEngine, state: EngineState, hasCamera: B
 
         // ---- Messages, sous le bandeau du haut, centrés. ----
         val notice = banner(state)
-        LaunchedEffect(notice?.first) { if (notice != null) { delay(15_000); engine.dismissNotice() } }
+        // Un message d'erreur reste affiché tant que la session n'a pas redémarré : il ne disparaît plus tout seul.
+        LaunchedEffect(notice?.first, state.phase) { if (notice != null && state.phase != Phase.ERROR) { delay(15_000); engine.dismissNotice() } }
         Column(
             Modifier.align(Alignment.TopCenter).padding(top = 58.dp).fillMaxWidth(0.62f),
             horizontalAlignment = Alignment.CenterHorizontally,

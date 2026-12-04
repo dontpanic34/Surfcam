@@ -42,7 +42,7 @@ class RecordingService : Service() {
             storage = intent?.getStringExtra(EXTRA_STORAGE) ?: "external_primary",
             lockExposure = intent?.getBooleanExtra(EXTRA_LOCK_EXPOSURE, false) == true,
             hdr = intent?.getBooleanExtra(EXTRA_HDR, false) == true,
-            wideWitness = intent?.getBooleanExtra(EXTRA_WIDE_WITNESS, true) != false,
+            wideWitness = intent?.getBooleanExtra(EXTRA_WIDE_WITNESS, false) == true,
             followGimbal = intent?.getBooleanExtra(EXTRA_FOLLOW_GIMBAL, false) == true,
             ledBlink = intent?.getBooleanExtra(EXTRA_LED, true) != false,
             subject = if (intent?.getStringExtra(EXTRA_SUBJECT) == "ME") com.surfcam.app.data.engine.Subject.ME else com.surfcam.app.data.engine.Subject.EVERYONE,

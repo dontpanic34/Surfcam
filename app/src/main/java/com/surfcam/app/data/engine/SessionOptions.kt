@@ -27,7 +27,7 @@ data class SessionOptions(
      * savoir après coup quelles vagues sont parties. À l'essai : si le téléphone refuse deux objectifs à la fois, la session
      * continue sans lui et le dit.
      */
-    val wideWitness: Boolean = true,
+    val wideWitness: Boolean = false,
     /** La LED du flash clignote brièvement toutes les 15 s pendant la session, pour voir de loin que ça filme. */
     val ledBlink: Boolean = true,
     /** Qui filmer : tout le monde, ou seulement moi (repéré par la couleur de mon manchon, en ×5 optique). */

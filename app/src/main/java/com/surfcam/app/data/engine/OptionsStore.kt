@@ -10,6 +10,10 @@ class OptionsStore(context: Context) {
     fun load(): SessionOptions {
         val d = SessionOptions()
         // Phase de test : on garde toute la session (le rush complet sert au débogage), une seule fois.
+        // Témoin large coupé une fois pour toutes : jamais validé sur le téléphone, et suspect dans les erreurs de démarrage.
+        if (!prefs.getBoolean("witnessOffV1", false)) {
+            prefs.edit().putBoolean("wideWitness", false).putBoolean("witnessOffV1", true).apply()
+        }
         if (!prefs.getBoolean("testModeV1", false)) {
             prefs.edit().putBoolean("fullSession", true).putBoolean("testModeV1", true).apply()
         }
