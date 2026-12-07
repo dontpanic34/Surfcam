@@ -82,6 +82,7 @@ import kotlinx.coroutines.withContext
 private data class ReviewWave(val entry: IndexEntry, val video: LibraryVideo)
 
 /** Bornes en cours de réglage : nouvelle vague ([target] null) ou vague existante à ajuster. */
+/** Vague en cours d'ajout ou d'ajustement ; endMs = -1 tant que la fin n'est pas marquée. */
 private data class Edit(val startMs: Long, val endMs: Long, val target: ReviewWave?)
 
 private class ReviewData(val parts: List<SessionPart>, val waves: List<ReviewWave>, val exact: Boolean)
@@ -186,7 +187,7 @@ fun SessionReviewScreen(
     var surferVersion by remember { mutableIntStateOf(0) }
 
     val waves = data?.waves ?: emptyList()
-    val current = waves.firstOrNull { positionMs in it.entry.startMs..it.entry.endMs }
+    val current = waves.lastOrNull { positionMs in it.entry.startMs..it.entry.endMs }
     /** Qui surfe chaque vague, et le numéro de la vague pour ce surfeur dans la session (« Dorian · vague 2 »). Les rejetées ne comptent pas. */
     val surfers = remember(waves, surferVersion) { waves.associate { it.entry.name to myWaves.surferOf(it.video.name) } }
     val surferRank = remember(surfers, waves) {
@@ -201,7 +202,8 @@ fun SessionReviewScreen(
      * « Vague › » et la liste se placent juste avant), sinon la prochaine. Ainsi une ligne est toujours mise en avant
      * et la liste avance toute seule au fil de la lecture.
      */
-    val focus = waves.firstOrNull { positionMs in (it.entry.startMs - 2_000)..it.entry.endMs }
+    val focus = current
+        ?: waves.firstOrNull { positionMs in (it.entry.startMs - 2_000)..it.entry.endMs }
         ?: waves.firstOrNull { it.entry.startMs > positionMs }
     val focusPlaying = focus != null && positionMs >= focus.entry.startMs - 2_000
 
@@ -295,7 +297,7 @@ fun SessionReviewScreen(
             }
 
             // Fil de lecture avec les vagues.
-            Timeline(totalMs, positionMs, waves, sessionStartMs, onSeek = { seek(it) }, modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp))
+            Timeline(totalMs, positionMs, waves, sessionStartMs, adding?.let { it.startMs to (if (it.endMs > it.startMs) it.endMs else positionMs) }, onSeek = { seek(it) }, modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp))
             Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text(clockOf(sessionStartMs + positionMs), color = SurfColors.Foam, fontSize = 13.sp)
                 Text("${durationText(positionMs)} / ${durationText(totalMs)}", color = SurfColors.Muted, fontSize = 13.sp)
@@ -303,25 +305,68 @@ fun SessionReviewScreen(
 
             // Commandes.
             Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-                SmallAction("‹ Vague") { waves.lastOrNull { it.entry.startMs < positionMs - 3000 }?.let { seek(it.entry.startMs - 1000) } }
+                SmallAction("‹ Vague") { waves.lastOrNull { it.entry.startMs < positionMs - 3000 }?.let { seek(it.entry.startMs) } }
                 SmallAction("−10 s") { seek(positionMs - 10_000) }
                 Button(onClick = { if (player.isPlaying) player.pause() else player.play() }, colors = ButtonDefaults.buttonColors(containerColor = SurfColors.Aqua)) {
                     Text(if (playing) "Pause" else "Lire", color = SurfColors.OnAqua, fontWeight = FontWeight.Bold)
                 }
                 SmallAction("+10 s") { seek(positionMs + 10_000) }
-                SmallAction("Vague ›") { waves.firstOrNull { it.entry.startMs > positionMs + 1000 }?.let { seek(it.entry.startMs - 1000) } }
+                SmallAction("Vague ›") { waves.firstOrNull { it.entry.startMs > positionMs + 500 }?.let { seek(it.entry.startMs) } }
             }
-            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Vitesse", color = SurfColors.Muted, fontSize = 12.sp)
-                listOf(1f, 2f, 4f).forEach { s ->
-                    SmallAction("×${s.toInt()}", selected = speed == s) { speed = s; player.setPlaybackSpeed(s) }
+            val edit = adding
+            if (edit == null) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Vitesse", color = SurfColors.Muted, fontSize = 12.sp)
+                    listOf(1f, 2f, 4f).forEach { s ->
+                        SmallAction("×${s.toInt()}", selected = speed == s) { speed = s; player.setPlaybackSpeed(s) }
+                    }
+                    Spacer(Modifier.weight(1f))
+                    Button(
+                        onClick = { justSaved = null; message = null; adding = Edit(positionMs, -1, null) },
+                        enabled = data != null && !busy,
+                        colors = ButtonDefaults.buttonColors(containerColor = AddedColor),
+                    ) { Text("+ Vague ici", color = Color.Black, fontWeight = FontWeight.Bold) }
                 }
-                Spacer(Modifier.weight(1f))
-                Button(
-                    onClick = { player.pause(); adding = Edit((positionMs - 5_000).coerceAtLeast(0), (positionMs + 10_000).coerceAtMost(totalMs), null) },
-                    enabled = data != null && !busy,
-                    colors = ButtonDefaults.buttonColors(containerColor = AddedColor),
-                ) { Text("+ Vague ici", color = Color.Black, fontWeight = FontWeight.Bold) }
+            } else {
+                // Marquage en direct : la vidéo continue, on touche « Début ici » puis « Fin ici » au bon moment.
+                Column(
+                    Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 2.dp).clip(RoundedCornerShape(10.dp))
+                        .background(SurfColors.Card).border(2.dp, AddedColor, RoundedCornerShape(10.dp)).padding(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    val s0 = edit.startMs
+                    val e0 = edit.endMs
+                    Text(
+                        (if (edit.target == null) "Nouvelle vague" else "Ajuster ${surferTitle(edit.target) ?: "la vague ${waves.indexOf(edit.target) + 1}"}") +
+                            " : début ${clockOf(sessionStartMs + s0)} · fin " + (if (e0 > s0) "${clockOf(sessionStartMs + e0)} (${(e0 - s0) / 1000} s)" else "à marquer"),
+                        color = SurfColors.Foam, fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = {
+                                val e = if (edit.endMs > positionMs + 1000) edit.endMs else -1
+                                adding = edit.copy(startMs = positionMs, endMs = e)
+                            },
+                            enabled = !busy, modifier = Modifier.weight(1f),
+                            colors = ButtonDefaults.buttonColors(containerColor = AddedColor),
+                        ) { Text("Début ici", color = Color.Black, fontWeight = FontWeight.Bold) }
+                        Button(
+                            onClick = {
+                                if (positionMs > edit.startMs + 1000) { adding = edit.copy(endMs = positionMs); player.pause() }
+                                else message = "La fin doit être après le début."
+                            },
+                            enabled = !busy, modifier = Modifier.weight(1f),
+                            colors = ButtonDefaults.buttonColors(containerColor = AddedColor),
+                        ) { Text("Fin ici", color = Color.Black, fontWeight = FontWeight.Bold) }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        if (busy) Text("Découpe en cours…", color = SurfColors.Muted, fontSize = 12.sp)
+                        Spacer(Modifier.weight(1f))
+                        if (e0 > s0) SmallAction("Revoir") { seek(s0); player.play() }
+                        SmallAction("Annuler") { if (!busy) { adding = null; message = null } }
+                        SmallAction("Enregistrer", selected = true) { if (!busy && e0 > s0) { player.pause(); saveEdit(edit) } }
+                    }
+                }
             }
             message?.let {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -354,11 +399,11 @@ fun SessionReviewScreen(
                         thumb = { myWaves.silhouette(w.video.name) ?: library.thumbnail(w.video, 160, 90) },
                         playingNow = focus == w && focusPlaying,
                         upNext = focus == w && !focusPlaying,
-                        onPlay = { seek(w.entry.startMs - 1000); player.play() },
+                        onPlay = { seek(w.entry.startMs); player.play() },
                         onShare = { player.pause(); log("PARTAGÉE · ${w.entry.name}"); shareVideo(context, w.video) },
                         onWho = { whoFor = w },
                         onToggle = { setKind(w, keep = w.entry.kind == IndexEntry.Kind.REJECTED) },
-                        onAdjust = { player.pause(); adding = Edit(w.entry.startMs, w.entry.endMs, w); seek(w.entry.startMs) },
+                        onAdjust = { adding = Edit(w.entry.startMs, w.entry.endMs, w); seek(w.entry.startMs - 3_000); player.play() },
                         enabled = !busy,
                     )
                 }
@@ -384,39 +429,6 @@ fun SessionReviewScreen(
                 }
             }
         }
-    }
-
-    // Ajout d'une vague : début 5 s avant, fin 10 s après l'endroit où l'on était ; réglable à la seconde.
-    adding?.let { edit ->
-        val s = edit.startMs
-        val e = edit.endMs
-        AlertDialog(
-            onDismissRequest = { if (!busy) adding = null },
-            title = { Text(if (edit.target == null) "Ajouter une vague" else "Ajuster le début et la fin") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("De ${clockOf(sessionStartMs + s)} à ${clockOf(sessionStartMs + e)} (${(e - s) / 1000} s)")
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text("Début", modifier = Modifier.width(44.dp))
-                        SmallAction("−5 s") { adding = edit.copy(startMs = (s - 5000).coerceAtLeast(0)) }
-                        SmallAction("−1 s") { adding = edit.copy(startMs = (s - 1000).coerceAtLeast(0)) }
-                        SmallAction("+1 s") { if (s + 2000 < e) adding = edit.copy(startMs = s + 1000) }
-                        SmallAction("Voir") { seek(s); player.play() }
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text("Fin", modifier = Modifier.width(44.dp))
-                        SmallAction("−1 s") { if (e - 2000 > s) adding = edit.copy(endMs = e - 1000) }
-                        SmallAction("+1 s") { adding = edit.copy(endMs = (e + 1000).coerceAtMost(totalMs)) }
-                        SmallAction("+5 s") { adding = edit.copy(endMs = (e + 5000).coerceAtMost(totalMs)) }
-                        SmallAction("Voir") { seek((e - 3000).coerceAtLeast(s)); player.play() }
-                    }
-                    if (edit.target != null) Text("Le clip est redécoupé dans le film de la session ; ta correction est notée pour régler l'appli.", color = SurfColors.Muted, fontSize = 12.sp)
-                    if (busy) Text("Découpe en cours…", color = SurfColors.Muted)
-                }
-            },
-            confirmButton = { TextButton(enabled = !busy, onClick = { player.pause(); saveEdit(edit) }) { Text(if (edit.target == null) "Enregistrer la vague" else "Enregistrer") } },
-            dismissButton = { TextButton(enabled = !busy, onClick = { adding = null }) { Text("Annuler") } },
-        )
     }
 
     // Qui surfe cette vague ?
@@ -473,6 +485,8 @@ private fun Timeline(
     positionMs: Long,
     waves: List<ReviewWave>,
     sessionStartMs: Long,
+    /** Vague en cours de marquage (début, fin ou position actuelle), dessinée en bleu par-dessus. */
+    pending: Pair<Long, Long>?,
     onSeek: (Long) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -547,6 +561,12 @@ private fun Timeline(
                 if (x1 - x0 > numberPaint.measureText(label) + 6f) {
                     drawContext.canvas.nativeCanvas.drawText(label, (x0 + x1) / 2, bandTop + bandH / 2 + numberPaint.textSize / 3, numberPaint)
                 }
+            }
+            pending?.let { (ps, pe) ->
+                val x0 = x(ps).coerceIn(0f, w)
+                val x1 = x(pe).coerceIn(0f, w)
+                if (x1 > x0) drawRect(AddedColor.copy(alpha = 0.55f), topLeft = Offset(x0, bandTop), size = Size(x1 - x0, bandH))
+                drawRect(AddedColor, topLeft = Offset(x0 - 2f, 0f), size = Size(4f, bandTop + bandH + 4f))
             }
             val px = x(positionMs)
             drawRect(Color.White, topLeft = Offset(px - 1.5f, 0f), size = Size(3f, bandTop + bandH + 4f))
