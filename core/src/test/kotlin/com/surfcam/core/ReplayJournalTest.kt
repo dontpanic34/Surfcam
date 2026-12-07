@@ -54,14 +54,42 @@ class ReplayJournalTest {
         val stats = HashMap<Int, Stat>()
         val measure = Regex("v ([0-9.,]+) h ([0-9]+)% a ([0-9.,]+) votes (\\d+)/(\\d+)")
         var frames = 0
+        val orders = HashMap<String, Pair<Int, Double>>()
+        val ridesCsv = System.getenv("SURFCAM_RIDES_CSV")?.let { File(it).printWriter() }
+        ridesCsv?.println("debut;fin;piste;gardee;duree;trajet;net;debout;vmed;corps_deg;haut_avant;haut_max;ratio_haut;aspect_med;aspect_max;delev;debout_vu;ratio_assis;raison")
         File(path!!).bufferedReader().use { r ->
             for (e in FrameJournal.read(r)) {
                 if (e !is FrameJournal.Entry.FrameEntry) continue
                 val f = fix(e.frame)
                 frames++
                 val out = brain.onFrame(f)
+                out.command.gimbalOrder?.let { o ->
+                    val k = out.command.note.replace(Regex("#\\d+"), "#").substringBefore(" : ").substringBefore(" près").substringBefore(",")
+                    val (n, d) = orders[k] ?: (0 to 0.0)
+                    orders[k] = (n + 1) to (d + abs(o.deltaDeg))
+                }
                 val ev = out.rideEvent
                 if (ev is RideEvent.Started) stats[ev.trackId]?.triggered = true
+                if (ev is RideEvent.Ended && ridesCsv != null) {
+                    val tr = out.tracks.firstOrNull { it.id == ev.trackId }
+                    val all = tr?.points ?: emptyList()
+                    val before = all.filter { it.timeUs < ev.takeoffUs }.map { it.heightDeg }.sorted()
+                    val during = all.filter { it.timeUs in ev.takeoffUs..ev.endUs }
+                    val hb = if (before.isEmpty()) Double.NaN else before[before.size / 2]
+                    val hm = during.maxOfOrNull { it.heightDeg } ?: Double.NaN
+                    val asp = during.map { it.aspect }.sorted()
+                    val ft = ev.features
+                    ridesCsv.println(
+                        listOf(
+                            clock(ev.takeoffUs), clock(ev.endUs), ev.trackId, ev.kept, "%.1f".format(ft.durationUs / 1e6), "%.1f".format(ft.pathBodies),
+                            "%.1f".format(ft.netBodies), "%.2f".format(ft.standingShare), "%.1f".format(ft.medianSpeed), "%.3f".format(ft.bodyDeg),
+                            "%.3f".format(hb), "%.3f".format(hm), "%.2f".format(hm / hb), "%.2f".format(asp.getOrElse(asp.size / 2) { Double.NaN }),
+                            "%.2f".format(asp.lastOrNull() ?: Double.NaN),
+                            "%.3f".format(if (during.size >= 2) during.last().elevationDeg - during.first().elevationDeg else Double.NaN),
+                            ft.uprightPoints, "%.2f".format(ft.maxHeightRatio), ev.reason,
+                        ).joinToString(";"),
+                    )
+                }
                 for (t in out.tracks) {
                     if (!t.isVisibleAt(f.timeUs)) continue
                     val s = stats.getOrPut(t.id) { Stat(t.id, f.timeUs) }
@@ -102,7 +130,10 @@ class ReplayJournalTest {
                 }
             }
         }
+        ridesCsv?.close()
         println("== rejeu : $frames images, ${stats.size} pistes")
+        println("== ordres au gimbal (cerveau rejoué, sur la trajectoire réelle de la caméra) : ${orders.values.sumOf { it.first }}")
+        orders.entries.sortedByDescending { it.value.first }.forEach { println("   ${it.value.first} ordres, %.0f° au total : ${it.key}".format(it.value.second)) }
         // Comparaison de réglages du déclenchement (SURFCAM_VOTES="3:500,2:300" = votes nécessaires : étalement minimal en ms).
         System.getenv("SURFCAM_VOTES")?.split(',')?.forEach { spec ->
             val (n, span) = spec.split(':').map { it.trim().toInt() }

@@ -84,6 +84,11 @@ session, ne relis pas de gros fichiers inutilement.
 10. Témoin large (voir §6) avec replis et signalement ; segments de film horodatés ; compilation GitHub lance les tests avant l'APK.
 11. Choix du surfeur : prénoms, couleur par prénom, classement des vagues sans nom par ressemblance de couleurs (signature
     d'histogramme de la silhouette sans eau/écume/néoprène).
+12. **07/12 — R5 « vu debout »** : une vague n'est déclenchée et gardée que si le surfeur est vu au moins 1,8 fois plus haut
+    qu'un surfeur assis (référence : 40e centile des hauteurs des personnes vues sur 90 s, ou la taille de la piste juste avant
+    son départ si elle est plus petite). Course close (rejet) si personne n'est vu debout 3 s après le départ. Pilote : ne tourne
+    plus vers un simple « départ possible » sauf s'il approche du bord (60 % du demi-champ) ; pendant une vague, cible cachée
+    depuis 0,4 s (tube, écume) → la caméra attend où elle l'a vue au lieu de continuer sur sa lancée.
 
 ## 6. Ce qui a été étudié et appris
 
@@ -109,6 +114,14 @@ session, ne relis pas de gros fichiers inutilement.
   après coup), Surflens (iPhone), Tidal Labs (iPhone + Apple Watch), Flowstate / Surf Eye / SurfAI (surf parks), SurfBuddy (tri
   par l'image des vidéos déposées ; matériel de terrain avec brassards GPS). Aucune appli Android équivalente trouvée.
   Une montre ne peut pas servir de balise en direct à 100 m (Bluetooth trop court) ; utilisable après coup pour horodater.
+- **Session du 07/12** (12h20, 40 min, plusieurs surfeurs, note de l'utilisateur 3/10) : 106 vagues gardées, 77 clips, 1 197 ordres
+  au gimbal. Vérifié sur les 70 vignettes : une douzaine de vrais surfs ; le reste = surfeurs assis au pic que la houle fait monter
+  et descendre (« vitesse » apparente), et 3 fois une bouée rouge. Debout ≈ 0,35-0,55° de haut, assis ≈ 0,15-0,20°. Rejeu avec R5 :
+  31 départs, 30 gardés, tous les vrais surfs des vignettes présents, aucune bouée ; temps passé à suivre 185 s au lieu de 652 s.
+  Le clip « Vague 5 » (tentative de take-off qui finit dans l'écume, personne debout) ne déclenche plus.
+- **Champ réel mesuré sur les images** (déplacement des surfeurs quand le gimbal tourne, `tools/fovmeasure.py` du bloc-notes) :
+  07/12 ≈ 9,5° pour 9,0° enregistré par l'appli → cohérent. 12/11 ≈ 11° : le rejeu du 12/11 fait avec 18,1° était faux ; refait
+  avec 9,0° et R5 : 25 départs, 14 gardés.
 - **Audit ChatGPT** (14/11, sur le commit `3b65ec8`) : voir §8 ; points déjà traités §5, le reste en §7.
 
 ## 7. Ce qu'il reste à faire (par ordre)

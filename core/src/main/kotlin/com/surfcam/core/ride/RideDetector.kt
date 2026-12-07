@@ -10,7 +10,7 @@ import kotlin.math.hypot
  * (l'ancien apprentissage en ligne relevait ses seuils en ne voyant que les vagues déjà gardées, et faisait reculer l'appli).
  */
 data class RideConfig(
-    val version: String = "R4",
+    val version: String = "R5",
     /** Fenêtre de mesure de la vitesse au déclenchement. */
     val speedWindowUs: Long = 800_000,
     /** Vitesse (longueurs de corps par seconde, repère fixe) à dépasser pour voter « départ ». */
@@ -40,6 +40,26 @@ data class RideConfig(
     val minRideLeavingUs: Long = 0,
     val minPathBodiesLeaving: Double = 1.5,
     val leavingEdgeMargin: Double = 0.25,
+    /**
+     * R5 (07/12) : il faut voir le surfeur **debout**. Sur la session du 07/12, sur 70 vignettes de « vagues », une douzaine
+     * montraient quelqu'un debout ; le reste, des surfeurs assis au pic que la houle fait monter et descendre (et trois fois une
+     * bouée). Un surfeur debout est environ deux fois plus haut à l'image qu'un surfeur assis (0,35 à 0,55° contre 0,15 à 0,20°
+     * au ×5 ce jour-là). La référence « assis » est la hauteur médiane de toutes les personnes vues récemment (au pic, presque
+     * tout le monde attend assis). Est « debout » une silhouette au moins [uprightFactor] fois plus haute que cette référence.
+     */
+    val uprightFactor: Double = 1.8,
+    /** Course close (rejet) si personne n'a été vu debout dans ce délai après le départ : la caméra arrête de la suivre. */
+    val uprightWithinUs: Long = 3_000_000,
+    /** Le départ réel peut précéder le déclenchement : on regarde aussi un peu avant. */
+    val uprightLookBackUs: Long = 1_000_000,
+    /** Nombre de hauteurs mesurées avant de se fier à la référence (sinon pas de contrôle « debout »). */
+    val minHeightSamples: Int = 30,
+    /**
+     * Référence « assis » prise sur les [heightWindowUs] dernières secondes, au [heightPercentile] : des promeneurs près du
+     * bord, vus en installant le trépied, la faussaient au début de la session du 07/12.
+     */
+    val heightWindowUs: Long = 90_000_000,
+    val heightPercentile: Double = 0.4,
 )
 
 /** Ce qui caractérise une course, pour décider et pour le rapport. */
@@ -59,6 +79,10 @@ data class RideFeatures(
     val endedByLoss: Boolean,
     /** Distance au bord de l'image au dernier point vu (0 = au bord, 1 = au centre). */
     val lastEdgeMargin: Double,
+    /** Images où la silhouette est nettement plus haute qu'un surfeur assis (-1 = référence pas encore connue). */
+    val uprightPoints: Int = -1,
+    /** Plus grande hauteur vue, rapportée à la hauteur d'un surfeur assis (0 = inconnue). */
+    val maxHeightRatio: Double = 0.0,
 )
 
 sealed interface RideEvent {
@@ -100,6 +124,14 @@ class RideDetector(val config: RideConfig = RideConfig()) {
     private var lastSeenUs = 0L
     private var lastFastUs = 0L
 
+    /** Hauteurs (degrés) des personnes vues récemment, hors course suivie : référence « surfeur assis ». */
+    private val heights = ArrayDeque<Pair<Long, Double>>()
+    private var seatedHeightDeg = 0.0
+    private var heightsSinceSort = 0
+
+    /** Hauteur d'un surfeur assis (degrés), 0 tant qu'elle n'est pas connue. */
+    val seatedHeight: Double get() = if (heights.size >= config.minHeightSamples) seatedHeightDeg else 0.0
+
     val isRiding: Boolean get() = ridingTrackId != null
 
     /**
@@ -116,6 +148,7 @@ class RideDetector(val config: RideConfig = RideConfig()) {
      * À appeler à chaque image analysée avec les pistes candidates (toutes, ou seulement celle de l'utilisateur en mode « moi »).
      */
     fun onFrame(tracks: List<Track>, timeUs: Long): RideEvent? {
+        learnHeights(tracks, timeUs)
         val riding = ridingTrackId ?: return lookForStart(tracks, timeUs)
         follow(riding, tracks, timeUs)?.let { return it }
         // Pendant une course, les autres pistes continuent de voter : une fausse course (surfeur qui rame, marche) ne doit pas
@@ -128,6 +161,41 @@ class RideDetector(val config: RideConfig = RideConfig()) {
             return close(riding, track, if (track != null && track.isVisibleAt(timeUs)) lastMovingUs else lastSeenUs, endedByLoss = false)
         }
         return null
+    }
+
+    private fun learnHeights(tracks: List<Track>, now: Long) {
+        for (t in tracks) {
+            if (t.id == ridingTrackId || !t.isVisibleAt(now)) continue
+            heights.addLast(now to t.points.last().heightDeg)
+            heightsSinceSort++
+        }
+        while (heights.isNotEmpty() && now - heights.first().first > config.heightWindowUs) {
+            heights.removeFirst()
+            heightsSinceSort++
+        }
+        if (heightsSinceSort >= 5 && heights.isNotEmpty()) {
+            val sorted = heights.map { it.second }.sorted()
+            seatedHeightDeg = sorted[(sorted.size * config.heightPercentile).toInt().coerceIn(0, sorted.size - 1)]
+            heightsSinceSort = 0
+        }
+    }
+
+    /**
+     * Hauteur « assis » pour une piste : la référence de la session, ou la taille de la piste elle-même avant son départ si
+     * elle est plus petite (au pic, le surfeur qui part était assis juste avant).
+     */
+    private fun seatedFor(track: Track?): Double = seatedBefore(track, takeoffUs - config.uprightLookBackUs)
+
+    private fun seatedBefore(track: Track?, beforeUs: Long): Double {
+        val ref = seatedHeight
+        if (ref <= 0.0) return 0.0
+        val before = track?.points?.filter { it.timeUs < beforeUs }?.map { it.heightDeg }?.sorted()
+        return if (before != null && before.size >= 3) minOf(ref, before[before.size / 2]) else ref
+    }
+
+    private fun uprightCount(pts: List<TrackPoint>, seated: Double): Int {
+        if (seated <= 0.0) return -1
+        return pts.count { it.heightDeg >= config.uprightFactor * seated }
     }
 
     /** Abandonne la course en cours sans décision (changement de mode, arrêt). */
@@ -144,7 +212,10 @@ class RideDetector(val config: RideConfig = RideConfig()) {
         for (t in tracks) {
             if (!t.isVisibleAt(now)) continue
             val m = measure(windowOf(t, now)) ?: continue
-            val ok = m.speed >= config.startSpeed && m.horizontalShare >= config.minHorizontalShare && m.aspect >= config.minStandingAspect
+            // R5 : il faut aussi qu'il soit debout (plus haut qu'un surfeur assis) sur la fenêtre de mesure. Le clip remonte de 5 s :
+            // attendre qu'il se lève ne fait pas perdre le take-off.
+            val upright = uprightCount(windowOf(t, now), seatedBefore(t, now - config.uprightLookBackUs)) != 0
+            val ok = m.speed >= config.startSpeed && m.horizontalShare >= config.minHorizontalShare && m.aspect >= config.minStandingAspect && upright
             val q = votes.getOrPut(t.id) { ArrayDeque() }
             q.addLast(Vote(now, ok))
             while (q.isNotEmpty() && now - q.first().timeUs > config.voteWindowUs) q.removeFirst()
@@ -182,6 +253,13 @@ class RideDetector(val config: RideConfig = RideConfig()) {
             if (speed >= config.stopSpeed) lastMovingUs = now
             if (speed >= config.startSpeed) lastFastUs = now
         }
+        // R5 : personne vu debout depuis le départ ? Ce n'est pas une vague (surfeur assis qui monte avec la houle) : on clôt
+        // tout de suite, pour que la caméra arrête de le suivre.
+        if (track != null && now - takeoffUs >= config.uprightWithinUs &&
+            uprightCount(track.pointsSince(takeoffUs - config.uprightLookBackUs), seatedFor(track)) == 0
+        ) {
+            return close(id, track, now, endedByLoss = false)
+        }
         val stopped = track != null && track.isVisibleAt(now) && now - lastMovingUs >= config.endGraceUs
         // Une image où la piste manque n'est pas une perte : seule une absence plus longue que lostGraceUs clôt la course.
         val lost = now - lastSeenUs >= config.lostGraceUs
@@ -192,7 +270,12 @@ class RideDetector(val config: RideConfig = RideConfig()) {
     private fun close(id: Int, track: Track?, end: Long, endedByLoss: Boolean): RideEvent.Ended {
         ridingTrackId = null
         val pts = track?.points?.filter { it.timeUs in takeoffUs..end } ?: emptyList()
-        val f = features(pts, takeoffUs, end, endedByLoss = endedByLoss)
+        val seen = track?.points?.filter { it.timeUs in (takeoffUs - config.uprightLookBackUs)..end } ?: emptyList()
+        val ref = seatedFor(track)
+        val f = features(pts, takeoffUs, end, endedByLoss = endedByLoss).copy(
+            uprightPoints = uprightCount(seen, ref),
+            maxHeightRatio = if (ref > 0 && seen.isNotEmpty()) seen.maxOf { it.heightDeg } / ref else 0.0,
+        )
         val (kept, reason) = decide(f)
         return RideEvent.Ended(id, takeoffUs, end, f, kept, reason)
     }
@@ -204,7 +287,8 @@ class RideDetector(val config: RideConfig = RideConfig()) {
         return when {
             f.durationUs < minDur -> false to "trop courte (%.1f s < %.1f s)".format(f.durationUs / 1e6, minDur / 1e6)
             f.pathBodies < minPath -> false to "trajet trop court (%.1f corps < %.1f)".format(f.pathBodies, minPath)
-            else -> true to "vague (%.1f s, %.1f corps)".format(f.durationUs / 1e6, f.pathBodies)
+            f.uprightPoints == 0 -> false to "jamais vu debout (taille max ×%.1f d'un surfeur assis, il faut ×%.1f)".format(f.maxHeightRatio, config.uprightFactor)
+            else -> true to "vague (%.1f s, %.1f corps, taille max ×%.1f)".format(f.durationUs / 1e6, f.pathBodies, f.maxHeightRatio)
         }
     }
 

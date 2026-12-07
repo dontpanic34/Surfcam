@@ -56,6 +56,16 @@ data class DirectorConfig(
     val minBlobPixels: Int = 6,
     /** Accrochage : part du demi-champ dans laquelle la cible doit être centrée avant de zoomer. */
     val centeredFraction: Double = 0.3,
+    /**
+     * 07/12 : la caméra bougeait sans arrêt pendant l'attente, pour de simples « départs possibles » (surfeurs assis que la
+     * houle fait bouger). Elle ne tourne plus vers un candidat que s'il approche du bord : au-delà de cette part du demi-champ.
+     */
+    val candidateEdgeFraction: Double = 0.6,
+    /**
+     * 07/12 : dans le tube, le surfeur disparaît ; la caméra continuait sur sa lancée puis revenait. Pendant une vague, une
+     * cible invisible depuis ce délai n'est plus extrapolée : la caméra reste où elle l'a vue pour la dernière fois.
+     */
+    val rideHoldAfterUs: Long = 400_000,
 )
 
 /** Ce que le pilote demande à l'appli pour cette image. */
@@ -184,14 +194,18 @@ class Director(
                 if (t.isVisibleAt(now)) targetLastSeenUs = now
                 lastRideEndUs = now
                 enter(DirectorState.FOLLOW, now)
+                if (now - t.lastSeenUs >= config.rideHoldAfterUs) return hold(heading, "vague de #${t.id} : surfeur caché, on attend où il a disparu")
                 return aimAtTrack(frame, t, heading, GimbalStyle.RIDE, "vague de #${t.id}")
             }
         }
         // Départ possible, pas encore confirmé : on commence déjà à tourner vers lui, sinon un surfeur qui part près du bord
         // sort du téléobjectif avant la fin de la confirmation.
         candidateTrackId?.let { id -> tracks.firstOrNull { it.id == id && it.isVisibleAt(now) } }?.let { c ->
-            lastRideEndUs = now
-            return aimAtTrack(frame, c, heading, GimbalStyle.RIDE, "départ possible de #${c.id}")
+            if (abs(c.azimuthDeg - heading) > config.candidateEdgeFraction * frame.camera.hfovDeg / 2) {
+                lastRideEndUs = now
+                return aimAtTrack(frame, c, heading, GimbalStyle.RIDE, "départ possible de #${c.id} près du bord")
+            }
+            return hold(heading, "départ possible de #${c.id}, dans le champ : on ne bouge pas")
         }
         // Après une vague : on reste un moment là où elle s'est finie (le surfeur peut repartir), puis retour au pic.
         if (state == DirectorState.FOLLOW && now - lastRideEndUs < config.returnToPeakAfterUs) {

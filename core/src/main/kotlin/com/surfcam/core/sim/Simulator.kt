@@ -338,7 +338,8 @@ class Simulator(val scenario: Scenario) {
             if (abs(rel) > cam.hfovDeg / 2) continue
             val heightDeg = when (sf.activity) {
                 Activity.PADDLE_OUT -> bodyDegFull * 0.35
-                Activity.SIT -> bodyDegFull * 0.55
+                // Assis, seuls la tête et le buste dépassent : environ deux fois moins haut que debout (mesuré le 07/12).
+                Activity.SIT -> bodyDegFull * 0.40
                 else -> bodyDegFull * 0.85
             }
             val widthDeg = heightDeg / sf.aspect
