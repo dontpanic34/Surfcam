@@ -86,4 +86,13 @@ class VideoNamingTest {
         assertTrue(film < "2026-10-19 16h11 - Session - partie 01")
         assertTrue(!VideoNaming.parse("2026-10-19 16h11 - Session - partie 01", paris)!!.isFilm)
     }
+
+    @Test
+    fun `un doublon renommé par Android garde son heure et son type`() {
+        val p = VideoNaming.parse("2026-12-07 12h28 - Film des vagues (1).mp4", paris)!!
+        assertTrue(p.isMontage)
+        assertEquals(12, p.dateTime.hour)
+        assertEquals(28, p.dateTime.minute)
+        assertEquals(23, VideoNaming.parse("2026-12-07 12h37 - Vague 23 (1).mp4", paris)!!.number)
+    }
 }

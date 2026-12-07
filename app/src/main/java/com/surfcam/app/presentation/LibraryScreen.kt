@@ -131,7 +131,7 @@ private fun startOf(video: LibraryVideo): Long =
 private fun infoOf(video: LibraryVideo): MediaInfo {
     val parsed = VideoNaming.parse(video.name)
     val kind = when {
-        parsed?.isMontage == true -> MediaInfo.Kind.MONTAGE
+        parsed?.isMontage == true || video.name.contains("Film des vagues") -> MediaInfo.Kind.MONTAGE
         parsed?.isFilm == true -> MediaInfo.Kind.FILM
         parsed?.isSession == true || video.isSession -> MediaInfo.Kind.PART
         else -> MediaInfo.Kind.WAVE
@@ -652,6 +652,12 @@ fun LibraryScreen(
                             montage = MontageRequest("jour-${s.startMs}-$name", "Film de $name · ${clock(s.startMs)}", list.sortedBy { startOf(it) }.map { it.key })
                         }
                     }
+                    val unnamed = s.waves.count { surferOfVideo(it) == null }
+                    Text(
+                        if (unnamed > 0) "Qui surfe ? · $unnamed sans nom" else "Qui surfe ?", color = SurfColors.Aqua, fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                        modifier = Modifier.clip(RoundedCornerShape(14.dp)).border(1.dp, SurfColors.Aqua, RoundedCornerShape(14.dp))
+                            .clickable { whoGrid = dateOfMs(s.startMs).toString() }.padding(horizontal = 10.dp, vertical = 6.dp),
+                    )
                     Text(
                         "▶ Toutes · ${s.waves.size}", color = SurfColors.Foam, fontSize = 13.sp,
                         modifier = Modifier.clip(RoundedCornerShape(14.dp)).border(1.dp, Color(0xFF2D4252), RoundedCornerShape(14.dp))
@@ -667,10 +673,6 @@ fun LibraryScreen(
                         var menu by remember { mutableStateOf(false) }
                         TextButton(onClick = { menu = true }) { Text("⋯", fontSize = 20.sp, color = SurfColors.Foam) }
                         androidx.compose.material3.DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                            androidx.compose.material3.DropdownMenuItem(
-                                text = { Text("Qui surfe ? (classer par ressemblance)") },
-                                onClick = { menu = false; whoGrid = dateOfMs(g.startMs).toString() },
-                            )
                             if (g.parts.size > 1 && assembling[g.startMs] == null) androidx.compose.material3.DropdownMenuItem(
                                 text = { Text("Recoller en 1 fichier") }, enabled = !sessionRunning,
                                 onClick = { menu = false; confirmMerge = g },
@@ -793,7 +795,7 @@ fun LibraryScreen(
             val list = sessionsOf(day)
             if (list.isEmpty()) item(key = "rien") { Text("Rien de filmé ce jour-là.", color = SurfColors.Muted) }
             // Films des vagues créés ce jour-là (un seul fichier chacun).
-            val films = playable.filter { VideoNaming.parse(it.name)?.isMontage == true && dateOfMs(startOf(it)) == day }.sortedBy { startOf(it) }
+            val films = playable.filter { it.name.contains("Film des vagues") && dateOfMs(startOf(it)) == day }.sortedBy { startOf(it) }
             if (films.isNotEmpty()) item(key = "films") {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text("FILMS CRÉÉS", color = SurfColors.Muted, fontSize = 12.sp, fontWeight = FontWeight.Bold)

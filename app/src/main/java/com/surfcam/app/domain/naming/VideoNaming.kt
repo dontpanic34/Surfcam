@@ -59,8 +59,11 @@ object VideoNaming {
     }
 
     /** Nom sans extension ; renvoie null pour un fichier d'une ancienne version ou d'une autre origine. */
+    private val duplicateSuffix = Regex(""" \(\d+\)$""")
+
     fun parse(fileName: String, zone: ZoneId = ZoneId.systemDefault()): ParsedVideoName? {
-        val m = pattern.matchEntire(fileName.removeSuffix(".mp4")) ?: return null
+        // Android ajoute « (1) » quand un fichier du même nom existe déjà (film recréé, copie) : on l'ignore.
+        val m = pattern.matchEntire(fileName.removeSuffix(".mp4").replace(duplicateSuffix, "")) ?: return null
         val (y, mo, d, h, mi) = m.groupValues.drop(1).take(5).map { it.toInt() }
         val isFilm = m.groupValues[8].isNotEmpty()
         val isMontage = m.groupValues[9].isNotEmpty()
