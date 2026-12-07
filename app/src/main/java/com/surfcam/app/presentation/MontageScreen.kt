@@ -145,6 +145,20 @@ fun MontageScreen(
                             persist()
                         }) { Text(if (included.size == ordered.size) "Tout décocher" else "Tout cocher", fontSize = 12.sp) }
                     }
+                    // Envoie les clips cochés tels quels (un fichier par vague) : WhatsApp, Drive, mail…
+                    OutlinedButton(
+                        enabled = chosen.isNotEmpty(),
+                        modifier = Modifier.fillMaxWidth(),
+                        onClick = {
+                            val send = android.content.Intent(android.content.Intent.ACTION_SEND_MULTIPLE).apply {
+                                type = "video/mp4"
+                                putParcelableArrayListExtra(android.content.Intent.EXTRA_STREAM, ArrayList(chosen.map { it.uri }))
+                                putExtra(android.content.Intent.EXTRA_SUBJECT, "SurfCam : $title")
+                                addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            }
+                            context.startActivity(android.content.Intent.createChooser(send, "Partager les vagues").addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+                        },
+                    ) { Text("Tout partager (${chosen.size} clip${if (chosen.size > 1) "s" else ""} · ${formatMontageSize(totalBytes)})") }
                 }
 
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxSize()) {
