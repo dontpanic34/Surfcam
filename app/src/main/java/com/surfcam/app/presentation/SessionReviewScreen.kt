@@ -322,7 +322,7 @@ fun SessionReviewScreen(
                     }
                     Spacer(Modifier.weight(1f))
                     Button(
-                        onClick = { justSaved = null; message = null; adding = Edit(positionMs, -1, null) },
+                        onClick = { justSaved = null; message = null; adding = Edit(positionMs, -1, null); player.play() },
                         enabled = data != null && !busy,
                         colors = ButtonDefaults.buttonColors(containerColor = AddedColor),
                     ) { Text("+ Vague ici", color = Color.Black, fontWeight = FontWeight.Bold) }
@@ -352,7 +352,7 @@ fun SessionReviewScreen(
                         ) { Text("Début ici", color = Color.Black, fontWeight = FontWeight.Bold) }
                         Button(
                             onClick = {
-                                if (positionMs > edit.startMs + 1000) { adding = edit.copy(endMs = positionMs); player.pause() }
+                                if (positionMs > edit.startMs + 1000) { adding = edit.copy(endMs = positionMs); player.pause(); message = null }
                                 else message = "La fin doit être après le début."
                             },
                             enabled = !busy, modifier = Modifier.weight(1f),
@@ -472,6 +472,9 @@ fun SessionReviewScreen(
 /** Durée visible dans le fil zoomé : assez court pour que chaque vague soit un bloc bien large, avec son numéro. */
 private const val ZOOM_WINDOW_MS = 4 * 60_000L
 
+/** Pendant qu'on marque une vague : 1 minute seulement, pour que le curseur avance bien à l'œil. */
+private const val MARK_WINDOW_MS = 60_000L
+
 /**
  * Le fil de lecture en deux étages :
  *  - en haut, un fil zoomé sur 4 minutes autour de l'endroit où l'on est : chaque vague y est un bloc large avec son numéro
@@ -490,10 +493,18 @@ private fun Timeline(
     onSeek: (Long) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val window = ZOOM_WINDOW_MS.coerceAtMost(totalMs.coerceAtLeast(1))
-    val from = (positionMs - window / 2).coerceIn(0, (totalMs - window).coerceAtLeast(0))
+    val window = (if (pending != null) MARK_WINDOW_MS else ZOOM_WINDOW_MS).coerceAtMost(totalMs.coerceAtLeast(1))
+    // Le fil reste immobile et c'est le curseur qui avance ; arrivé près du bord droit, le fil tourne la page
+    // (le curseur repart à gauche). Comme une pellicule qu'on fait défiler par pages.
+    val page = remember { longArrayOf(-1L, 0L) } // [début de la page, largeur]
+    if (page[0] < 0 || page[1] != window || positionMs < page[0] || positionMs > page[0] + window * 85 / 100) {
+        page[0] = positionMs - window * 15 / 100
+        page[1] = window
+    }
+    val from = page[0].coerceIn(0, (totalMs - window).coerceAtLeast(0))
     val latestPos = androidx.compose.runtime.rememberUpdatedState(positionMs)
     val latestFrom = androidx.compose.runtime.rememberUpdatedState(from)
+    val latestWindow = androidx.compose.runtime.rememberUpdatedState(window)
     val latestWaves = androidx.compose.runtime.rememberUpdatedState(waves)
     val density = androidx.compose.ui.platform.LocalDensity.current
     val labelPaint = remember(density) {
@@ -512,7 +523,7 @@ private fun Timeline(
                 .pointerInput(totalMs) {
                     detectTapGestures { o ->
                         if (totalMs <= 0) return@detectTapGestures
-                        val t = latestFrom.value + (o.x / size.width * window).toLong()
+                        val t = latestFrom.value + (o.x / size.width * latestWindow.value).toLong()
                         val hit = latestWaves.value.firstOrNull { t in it.entry.startMs..it.entry.endMs }
                         onSeek(hit?.entry?.startMs ?: t)
                     }
@@ -524,7 +535,7 @@ private fun Timeline(
                         onDragStart = { pos = latestPos.value },
                         onHorizontalDrag = { change, dx ->
                             change.consume()
-                            pos = (pos - (dx / size.width * window).toLong()).coerceIn(0, totalMs)
+                            pos = (pos - (dx / size.width * latestWindow.value).toLong()).coerceIn(0, totalMs)
                             onSeek(pos)
                         },
                     )
@@ -536,19 +547,22 @@ private fun Timeline(
             val bandTop = 4f
             val bandH = size.height * 0.58f
             drawRect(Color(0xFF16242F), topLeft = Offset(0f, bandTop), size = Size(w, bandH))
-            // Repères : un trait toutes les 30 s, l'heure à chaque minute pleine.
+            // Repères : sur 4 min, un trait toutes les 30 s et l'heure chaque minute ; sur 1 min (marquage), toutes les 5 s et l'heure toutes les 15 s.
+            val fine = window <= MARK_WINDOW_MS
+            val step = if (fine) 5_000L else 30_000L
+            val labelEvery = if (fine) 15_000L else 60_000L
             val clock0 = sessionStartMs + from
-            var tick = ((clock0 + 29_999) / 30_000) * 30_000
+            var tick = ((clock0 + step - 1) / step) * step
             while (tick <= sessionStartMs + from + window) {
                 val tx = x(tick - sessionStartMs)
-                val full = tick % 60_000 == 0L
+                val full = tick % labelEvery == 0L
                 drawRect(Color(0xFF3A5163), topLeft = Offset(tx - 0.5f, bandTop + bandH), size = Size(1f, if (full) 10f else 5f))
                 if (full) {
-                    val label = clockOf(tick).dropLast(3)
+                    val label = if (fine) clockOf(tick) else clockOf(tick).dropLast(3)
                     val lw = labelPaint.measureText(label)
                     drawContext.canvas.nativeCanvas.drawText(label, (tx - lw / 2).coerceIn(0f, w - lw), size.height - 2f, labelPaint)
                 }
-                tick += 30_000
+                tick += step
             }
             // Les vagues, avec leur numéro dans la liste.
             waves.forEachIndexed { i, v ->
