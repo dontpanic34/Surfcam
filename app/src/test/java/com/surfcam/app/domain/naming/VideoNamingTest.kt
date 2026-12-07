@@ -95,4 +95,28 @@ class VideoNamingTest {
         assertEquals(28, p.dateTime.minute)
         assertEquals(23, VideoNaming.parse("2026-12-07 12h37 - Vague 23 (1).mp4", paris)!!.number)
     }
+
+    @Test
+    fun `le film d'un surfeur porte son prénom et reste reconnu`() {
+        val n = VideoNaming.montageName(ms(2026, 12, 7, 12, 28), "Dorian", paris)
+        assertEquals("2026-12-07 12h28 - Film des vagues - Dorian", n)
+        val p = VideoNaming.parse("$n (2).mp4", paris)!!
+        assertTrue(p.isMontage)
+        assertEquals("Dorian", p.label)
+        assertEquals(28, p.dateTime.minute)
+        assertEquals("Film de Dorian", VideoNaming.shortTitle("$n.mp4", paris))
+        // Sans prénom (ou rien d'utilisable) : l'ancien nom, et pas d'étiquette.
+        assertEquals("2026-12-07 12h28 - Film des vagues", VideoNaming.montageName(ms(2026, 12, 7, 12, 28), " (/) ", paris))
+        assertNull(VideoNaming.parse("2026-12-07 12h28 - Film des vagues.mp4", paris)!!.label)
+        // Un clip recadré reste reconnu comme avant.
+        assertTrue(VideoNaming.parse("2026-12-07 12h37 - Vague 3 (cadré).mp4", paris)!!.reframed)
+    }
+
+    @Test
+    fun `heure de début d'un morceau du témoin large`() {
+        val t = VideoNaming.widePartStart("2026-12-07 12h20 - Large - partie 03.mp4", paris)!!
+        assertEquals(12, t.hour)
+        assertEquals(20, t.minute)
+        assertNull(VideoNaming.widePartStart("2026-12-07 12h20 - Session - partie 03.mp4", paris))
+    }
 }

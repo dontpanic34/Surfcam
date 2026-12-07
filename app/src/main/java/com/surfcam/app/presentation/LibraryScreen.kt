@@ -230,6 +230,9 @@ fun LibraryScreen(
     var deleteText by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    // « Faire de la place » ouvert, et les fausses alertes qu'il propose (elles ne sont pas dans la liste principale).
+    var cleanup by remember { mutableStateOf(false) }
+    var cleanupRejects by remember { mutableStateOf<List<LibraryVideo>>(emptyList()) }
     // Progression des copies et des assemblages en cours (0 à 1).
     val copying = remember { mutableStateMapOf<String, Float>() }
     val assembling = remember { mutableStateMapOf<Long, Float>() }
@@ -239,6 +242,13 @@ fun LibraryScreen(
     LaunchedEffect(Unit) { pendingMerges = withContext(Dispatchers.IO) { com.surfcam.app.data.library.SessionMerger(context).pending() } }
     var message by remember { mutableStateOf<String?>(null) }
     var feedback by remember { mutableStateOf<Map<String, FeedbackRecord>>(emptyMap()) }
+    // Fichiers qu'Android refuse de supprimer sans demander (créés par une autre version de l'appli, ou réinstallée).
+    val systemDelete = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.StartIntentSenderForResult(),
+    ) { result ->
+        message = if (result.resultCode == android.app.Activity.RESULT_OK) "Supprimé." else "Suppression annulée : ces fichiers sont gardés."
+        scope.launch { videos = withContext(Dispatchers.IO) { library.list() } }
+    }
     var request by remember { mutableStateOf<PlayRequest?>(null) }
     var montage by remember { mutableStateOf<MontageRequest?>(null) }
     // Session ouverte en revue (heure de début), voir SessionReviewScreen.
@@ -289,14 +299,33 @@ fun LibraryScreen(
         }
     }
 
-    fun deleteVideos(list: List<LibraryVideo>) {
-        list.forEach {
-            library.delete(it)
-            learning.forget(it.name)
-            paths.delete(it.name)
-        }
+    /**
+     * Supprime les vidéos. Celles qu'Android refuse (créées par une autre version de l'appli) passent par sa fenêtre de
+     * confirmation au lieu d'échouer en silence et de réapparaître trois secondes plus tard.
+     */
+    fun deleteVideos(list: List<LibraryVideo>, done: String? = null) {
         val keys = list.map { it.key }.toSet()
         videos = videos.filter { it.key !in keys }
+        scope.launch {
+            val refused = withContext(Dispatchers.IO) {
+                list.filter { v ->
+                    val ok = library.delete(v)
+                    if (ok) { learning.forget(v.name); paths.delete(v.name) }
+                    !ok
+                }
+            }
+            if (refused.isNotEmpty()) {
+                try {
+                    val sender = android.provider.MediaStore.createDeleteRequest(context.contentResolver, refused.map { it.uri }).intentSender
+                    systemDelete.launch(androidx.activity.result.IntentSenderRequest.Builder(sender).build())
+                } catch (e: Exception) {
+                    message = "${refused.size} fichier(s) n'ont pas pu être supprimés (${e.javaClass.simpleName})."
+                }
+            } else if (done != null) {
+                message = done
+            }
+            videos = withContext(Dispatchers.IO) { library.list() }
+        }
     }
 
     /** Recolle une session (ou reprend un recollage interrompu), en supprimant chaque morceau dès qu'il est recollé. */
@@ -317,8 +346,10 @@ fun LibraryScreen(
     }
 
     val byKey = videos.associateBy { it.key }
-    val playable = videos.filter { !it.pending }
+    // Le témoin large n'est ni une vague ni un morceau de session : il ne doit pas apparaître comme « autre clip ».
+    val playable = videos.filter { !it.pending && !VideoNaming.isWidePart(it.name) }
     val grouping = SessionGrouper.group(playable.map(::infoOf))
+    val freeBytes = remember(videos.size) { try { android.os.StatFs(android.os.Environment.getExternalStorageDirectory().path).availableBytes } catch (_: Exception) { 0L } }
 
     /** La session filmée (morceaux ou film) dont cette vague est un chapitre, s'il y en a une. */
     fun filmedSessionOf(v: LibraryVideo): SessionGroup? =
@@ -414,6 +445,34 @@ fun LibraryScreen(
             return
         }
         request = null
+    }
+
+    if (cleanup) {
+        fun clean(v: LibraryVideo) = com.surfcam.app.domain.library.CleanItem(v.key, v.name, !v.isExternal, v.sizeBytes, v.durationMs, v.modifiedMs)
+        val plan = remember(videos, cleanupRejects) {
+            com.surfcam.app.domain.library.CleanupPlanner.plan(
+                videos.filter { !it.pending }.map(::clean),
+                cleanupRejects.filter { !it.pending }.map(::clean),
+                grouping.sessions.filter { it.parts.isNotEmpty() || it.film != null }.map { g ->
+                    com.surfcam.app.domain.library.CleanSession(g.startMs, g.endMs, g.film?.key, g.parts.map { it.key })
+                },
+            )
+        }
+        CleanupScreen(
+            plan = plan,
+            phoneFreeBytes = freeBytes,
+            videosBytes = videos.sumOf { it.sizeBytes } + cleanupRejects.sumOf { it.sizeBytes },
+            onDelete = { chosenItems ->
+                val all = (videos + cleanupRejects).associateBy { it.key }
+                val list = chosenItems.mapNotNull { all[it.key] }
+                val bytes = list.sumOf { it.sizeBytes }
+                cleanupRejects = cleanupRejects.filter { r -> list.none { it.key == r.key } }
+                deleteVideos(list, "${formatSize(bytes)} libérés.")
+                cleanup = false
+            },
+            onBack = { cleanup = false },
+        )
+        return
     }
 
     val activeMontage = montage
@@ -519,7 +578,6 @@ fun LibraryScreen(
     val showSessions = (tab == "all" || tab == "session") && shownSessions.isNotEmpty()
     val showWaves = (tab == "all" || tab == "wave") && shownWaves.isNotEmpty()
     val tipSession = grouping.sessions.firstOrNull { it.film != null && it.parts.isNotEmpty() }
-    val freeBytes = remember(videos.size) { try { android.os.StatFs(android.os.Environment.getExternalStorageDirectory().path).availableBytes } catch (_: Exception) { 0L } }
 
     @Composable
     fun SessionItem(group: SessionGroup) {
@@ -681,6 +739,23 @@ fun LibraryScreen(
                                 text = { Text("Retrouver les vagues (réanalyser)") }, enabled = !OfflineAnalysis.running && !sessionRunning,
                                 onClick = { menu = false; confirmFind = g },
                             )
+                            // Le film entier de la session (morceaux, film recollé, témoin large) ; les vagues restent.
+                            val wide = videos.filter { w ->
+                                val t = VideoNaming.widePartStart(w.name)?.toInstant()?.toEpochMilli() ?: return@filter false
+                                t >= g.startMs - 60_000L && t <= g.endMs
+                            }
+                            val sessionFiles = (g.parts.mapNotNull { byKey[it.key] } + listOfNotNull(g.film?.let { byKey[it.key] }) + wide).distinctBy { it.key }
+                            if (sessionFiles.isNotEmpty()) androidx.compose.material3.DropdownMenuItem(
+                                text = { Text("Supprimer le film de la session · ${formatSize(sessionFiles.sumOf { it.sizeBytes })}", color = SurfColors.Alert) },
+                                enabled = !sessionRunning,
+                                onClick = {
+                                    menu = false
+                                    deleteText = "Supprimer le film complet de la session ${clock(g.startMs)} → ${clock(g.endMs)} " +
+                                        "(${sessionFiles.size} fichiers, ${formatSize(sessionFiles.sumOf { it.sizeBytes })}) ? " +
+                                        "Tes ${s.waves.size} vagues sont gardées, mais tu ne pourras plus y chercher une vague ratée."
+                                    toDelete = sessionFiles
+                                },
+                            )
                         }
                     }
                 } else if (s.waves.isNotEmpty()) {
@@ -805,8 +880,18 @@ fun LibraryScreen(
                                 .clickable { request = PlayRequest(films.map { it.key }, f.key) }.padding(horizontal = 12.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text("▶ Film des vagues · ${clock(startOf(f))}", color = SurfColors.Foam, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                            Text("${f.durationMs / 60_000} min ${"%02d".format(f.durationMs / 1000 % 60)} s", color = SurfColors.Muted, fontSize = 12.sp)
+                            Text("▶ ${VideoNaming.shortTitle(f.name)} · ${clock(startOf(f))}", color = SurfColors.Foam, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                            Text(
+                                "${f.durationMs / 60_000} min ${"%02d".format(f.durationMs / 1000 % 60)} s · ${formatSize(f.sizeBytes)}",
+                                color = SurfColors.Muted, fontSize = 12.sp,
+                            )
+                            Text(
+                                "✕", color = SurfColors.Muted, fontSize = 16.sp,
+                                modifier = Modifier.padding(start = 6.dp).clip(CircleShape).clickable {
+                                    deleteText = "Supprimer « ${VideoNaming.shortTitle(f.name)} » (${formatSize(f.sizeBytes)}) ? Les vagues sont gardées : tu pourras le recréer."
+                                    toDelete = listOf(f)
+                                }.padding(horizontal = 8.dp, vertical = 2.dp),
+                            )
                         }
                     }
                 }
@@ -842,9 +927,18 @@ fun LibraryScreen(
                             }
                             val shown = shownWaves.size + shownSessions.size + shownMontages.size
                             Text(
-                                if (shown == videos.size) "${videos.count { !it.pending }} vidéos" else "$shown sur ${videos.size}",
-                                color = SurfColors.Muted, fontSize = 12.sp,
+                                if (!oldList) "${formatSize(videos.sumOf { it.sizeBytes })} de vidéos" + (if (freeBytes > 0) " · ${formatSize(freeBytes)} libres" else "")
+                                else if (shown == videos.size) "${videos.count { !it.pending }} vidéos" else "$shown sur ${videos.size}",
+                                color = if (!oldList && freeBytes in 1 until 60_000_000_000L) SurfColors.Alert else SurfColors.Muted, fontSize = 12.sp,
                             )
+                        }
+                        if (!oldList && videos.isNotEmpty()) {
+                            OutlinedButton(onClick = {
+                                scope.launch {
+                                    cleanupRejects = withContext(Dispatchers.IO) { library.listRejected() }
+                                    cleanup = true
+                                }
+                            }) { Text("Faire de la place", fontSize = 13.sp) }
                         }
                     }
                     if (oldList) {

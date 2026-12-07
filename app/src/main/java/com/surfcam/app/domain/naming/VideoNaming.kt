@@ -18,6 +18,8 @@ data class ParsedVideoName(
     val isFilm: Boolean = false,
     /** Film monté à partir de plusieurs vagues (« … - Film des vagues »). */
     val isMontage: Boolean = false,
+    /** Pour un film des vagues : le prénom du surfeur s'il fait partie du nom (« … - Film des vagues - Dorian »). */
+    val label: String? = null,
 )
 
 /**
@@ -29,7 +31,7 @@ data class ParsedVideoName(
  */
 object VideoNaming {
 
-    private val pattern = Regex("""^(\d{4})-(\d{2})-(\d{2}) (\d{2})h(\d{2}) - (?:Vague (\d+)|Session - partie (\d+)|(Session)|(Film des vagues))( \(cadré\))?$""")
+    private val pattern = Regex("""^(\d{4})-(\d{2})-(\d{2}) (\d{2})h(\d{2}) - (?:Vague (\d+)|Session - partie (\d+)|(Session)|(Film des vagues)(?: - ([^()]+?))?)( \(cadré\))?$""")
 
     fun clipName(startedAtMs: Long, number: Int, zone: ZoneId = ZoneId.systemDefault()): String =
         "${stamp(startedAtMs, zone)} - Vague $number"
@@ -69,7 +71,10 @@ object VideoNaming {
         val isMontage = m.groupValues[9].isNotEmpty()
         val isSession = isFilm || m.groupValues[7].isNotEmpty()
         val number = if (isFilm || isMontage) 0 else (if (isSession) m.groupValues[7] else m.groupValues[6]).toInt()
-        return ParsedVideoName(ZonedDateTime.of(y, mo, d, h, mi, 0, 0, zone), isSession, number, m.groupValues[10].isNotEmpty(), isFilm, isMontage)
+        return ParsedVideoName(
+            ZonedDateTime.of(y, mo, d, h, mi, 0, 0, zone), isSession, number, m.groupValues[11].isNotEmpty(), isFilm, isMontage,
+            m.groupValues[10].takeIf { isMontage && it.isNotBlank() },
+        )
     }
 
     /** Nom du film assemblé d'une session commencée à [startedAtMs] (sans extension). */
@@ -78,13 +83,31 @@ object VideoNaming {
     /** Nom du film des vagues monté à partir de vagues dont la première a commencé à [startedAtMs] (sans extension). */
     fun montageName(startedAtMs: Long, zone: ZoneId = ZoneId.systemDefault()): String = "${stamp(startedAtMs, zone)} - Film des vagues"
 
+    /**
+     * Même chose avec le prénom du surfeur (« … - Film des vagues - Dorian ») : deux films du même jour ne portent plus le
+     * même nom. Les caractères interdits sur une carte SD et les parenthèses (réservées aux doublons d'Android) sont retirés.
+     */
+    fun montageName(startedAtMs: Long, label: String?, zone: ZoneId = ZoneId.systemDefault()): String {
+        val clean = label?.replace(Regex("""[\\/:*?"<>|()]"""), "")?.trim()?.take(40).orEmpty()
+        return if (clean.isEmpty()) montageName(startedAtMs, zone) else "${montageName(startedAtMs, zone)} - $clean"
+    }
+
+    /** Heure de début d'un morceau du témoin large d'après son nom, ou null. */
+    fun widePartStart(fileName: String, zone: ZoneId = ZoneId.systemDefault()): ZonedDateTime? {
+        val m = widePattern.matchEntire(fileName.removeSuffix(".mp4").replace(duplicateSuffix, "")) ?: return null
+        val (y, mo, d, h, mi) = m.groupValues.drop(1).take(5).map { it.toInt() }
+        return ZonedDateTime.of(y, mo, d, h, mi, 0, 0, zone)
+    }
+
+    private val widePattern = Regex("""^(\d{4})-(\d{2})-(\d{2}) (\d{2})h(\d{2}) - Large - partie (\d+)$""")
+
     /** Nom du clip recadré correspondant à [baseName] (sans extension). */
     fun reframedName(baseName: String): String = "${baseName.removeSuffix(".mp4")} (cadré)"
 
     /** Titre court : « Vague 4 », « Session 1 », avec « · cadré » pour une version recadrée. Les anciens noms sont gardés. */
     fun shortTitle(fileName: String, zone: ZoneId = ZoneId.systemDefault()): String {
         val parsed = parse(fileName, zone) ?: return fileName.removeSuffix(".mp4")
-        val kind = if (parsed.isMontage) "Film des vagues" else if (parsed.isFilm) "Session · film" else if (parsed.isSession) "Session ${parsed.number}" else "Vague ${parsed.number}"
+        val kind = if (parsed.isMontage) parsed.label?.let { "Film de $it" } ?: "Film des vagues" else if (parsed.isFilm) "Session · film" else if (parsed.isSession) "Session ${parsed.number}" else "Vague ${parsed.number}"
         return if (parsed.reframed) "$kind · cadré" else kind
     }
 
@@ -93,7 +116,7 @@ object VideoNaming {
         val parsed = parse(fileName, zone) ?: return fileName.removeSuffix(".mp4")
         val t = parsed.dateTime
         val month = t.month.getDisplayName(TextStyle.FULL, Locale.FRANCE)
-        val kind = (if (parsed.isMontage) "Film des vagues" else if (parsed.isFilm) "Session (film)" else if (parsed.isSession) "Session · partie ${parsed.number}" else "Vague ${parsed.number}") + if (parsed.reframed) " (cadré)" else ""
+        val kind = (if (parsed.isMontage) parsed.label?.let { "Film de $it" } ?: "Film des vagues" else if (parsed.isFilm) "Session (film)" else if (parsed.isSession) "Session · partie ${parsed.number}" else "Vague ${parsed.number}") + if (parsed.reframed) " (cadré)" else ""
         return "$kind · ${t.dayOfMonth} $month ${t.year}, ${t.hour} h ${"%02d".format(t.minute)}"
     }
 

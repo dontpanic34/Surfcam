@@ -163,23 +163,33 @@ fun MontageScreen(
                                 progress = 0f
                                 error = null
                                 val first = VideoNaming.parse(chosen.first().name)?.dateTime?.toInstant()?.toEpochMilli() ?: chosen.first().modifiedMs
+                                // « Film de Dorian · 12 h 20 » → le prénom entre dans le nom du fichier : deux films du jour ne se confondent plus.
+                                val label = title.takeIf { it.startsWith("Film de ") }?.removePrefix("Film de ")?.substringBefore(" · ")
+                                val base = VideoNaming.montageName(first, label)
+                                // Seul le film affiché (bouton « Recréer (remplace) ») est remplacé ; « Créer le film » ne supprime jamais rien.
+                                val previous = film?.key
                                 scope.launch {
                                     val problem = withContext(Dispatchers.IO) {
-                                        a.assemble(chosen, VideoNaming.montageName(first) + ".mp4") { progress = it }
+                                        a.assemble(chosen, "$base.mp4") { progress = it }
                                     }
                                     progress = null
                                     assembler = null
                                     if (problem != null) error = problem else {
-                                        val base = VideoNaming.montageName(first)
-                                        film = withContext(Dispatchers.IO) {
-                                            library.list().filter { it.name.removeSuffix(".mp4").startsWith(base) && !it.pending }.maxByOrNull { it.modifiedMs }
-                                        }
-                                        film?.let { prefs.edit().putString("film_$montageId", it.name).apply() }
-                                        onExported("Film des vagues créé : ${chosen.size} vagues, ${formatMontageDuration(totalMs)}.")
+                                        val all = withContext(Dispatchers.IO) { library.list() }
+                                        val created = all.filter { it.name.removeSuffix(".mp4").startsWith(base) && !it.pending }.maxByOrNull { it.modifiedMs }
+                                        film = created
+                                        created?.let { prefs.edit().putString("film_$montageId", it.name).apply() }
+                                        // « Recréer le film » remplace l'ancien au lieu d'en empiler un de plus.
+                                        val old = all.firstOrNull { it.key == previous && it.key != created?.key }
+                                        val replaced = old != null && created != null && withContext(Dispatchers.IO) { library.delete(old) }
+                                        onExported(
+                                            "Film créé : ${chosen.size} vagues, ${formatMontageDuration(totalMs)}." +
+                                                if (replaced) " L'ancienne version est remplacée." else if (old != null) " L'ancienne version n'a pas pu être supprimée : fais-le depuis « Faire de la place »." else "",
+                                        )
                                     }
                                 }
                             },
-                        ) { Text(if (film != null) "Recréer le film" else "Créer le film") }
+                        ) { Text(if (film != null) "Recréer (remplace)" else "Créer le film") }
                         OutlinedButton(onClick = {
                             val all = ordered.map { it.name }
                             if (included.size == all.size) included.clear() else { included.clear(); included.addAll(all) }
