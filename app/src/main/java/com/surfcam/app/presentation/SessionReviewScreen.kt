@@ -185,6 +185,14 @@ fun SessionReviewScreen(
 
     val waves = data?.waves ?: emptyList()
     val current = waves.firstOrNull { positionMs in it.entry.startMs..it.entry.endMs }
+    /**
+     * La vague à mettre en avant dans la liste : celle qu'on lit (on y entre 2 s avant son début, puisque « ‹ Vague »,
+     * « Vague › » et la liste se placent juste avant), sinon la prochaine. Ainsi une ligne est toujours mise en avant
+     * et la liste avance toute seule au fil de la lecture.
+     */
+    val focus = waves.firstOrNull { positionMs in (it.entry.startMs - 2_000)..it.entry.endMs }
+        ?: waves.firstOrNull { it.entry.startMs > positionMs }
+    val focusPlaying = focus != null && positionMs >= focus.entry.startMs - 2_000
 
     fun setKind(w: ReviewWave, keep: Boolean) {
         justSaved = null
@@ -319,8 +327,8 @@ fun SessionReviewScreen(
 
             // Liste des vagues, puis les films par surfeur.
             val listState = androidx.compose.foundation.lazy.rememberLazyListState()
-            LaunchedEffect(current?.entry?.name) {
-                val i = current?.let { waves.indexOf(it) } ?: -1
+            LaunchedEffect(focus?.entry?.name) {
+                val i = focus?.let { waves.indexOf(it) } ?: -1
                 if (i >= 0) listState.animateScrollToItem(i)
             }
             LazyColumn(Modifier.fillMaxWidth().weight(1f).padding(top = 4.dp), state = listState) {
@@ -332,7 +340,8 @@ fun SessionReviewScreen(
                         clock = clockOf(sessionStartMs + w.entry.startMs),
                         who = who,
                         thumb = { myWaves.silhouette(w.video.name) ?: library.thumbnail(w.video, 160, 90) },
-                        playingNow = current == w,
+                        playingNow = focus == w && focusPlaying,
+                        upNext = focus == w && !focusPlaying,
                         onPlay = { seek(w.entry.startMs - 1000); player.play() },
                         onShare = { player.pause(); log("PARTAGÉE · ${w.entry.name}"); shareVideo(context, w.video) },
                         onWho = { whoFor = w },
@@ -567,6 +576,7 @@ private fun WaveRow(
     who: String?,
     thumb: () -> android.graphics.Bitmap?,
     playingNow: Boolean,
+    upNext: Boolean,
     onPlay: () -> Unit,
     onShare: () -> Unit,
     onWho: () -> Unit,
@@ -579,7 +589,7 @@ private fun WaveRow(
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp).clip(RoundedCornerShape(10.dp))
             .background(if (playingNow) SurfColors.Line else SurfColors.Card)
-            .border(if (playingNow) 2.dp else 0.dp, if (playingNow) SurfColors.Aqua else Color.Transparent, RoundedCornerShape(10.dp))
+            .border(if (playingNow || upNext) 2.dp else 0.dp, if (playingNow) SurfColors.Aqua else if (upNext) SurfColors.Muted else Color.Transparent, RoundedCornerShape(10.dp))
             .clickable(onClick = onPlay).padding(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -592,11 +602,11 @@ private fun WaveRow(
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("$number · $clock", color = SurfColors.Foam, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                if (playingNow) {
+                if (playingNow || upNext) {
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        "▶ en lecture", color = SurfColors.OnAqua, fontSize = 11.sp, fontWeight = FontWeight.Bold,
-                        modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(SurfColors.Aqua).padding(horizontal = 6.dp, vertical = 1.dp),
+                        if (playingNow) "▶ en lecture" else "à suivre", color = if (playingNow) SurfColors.OnAqua else SurfColors.Night, fontSize = 11.sp, fontWeight = FontWeight.Bold,
+                        modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(if (playingNow) SurfColors.Aqua else SurfColors.Muted).padding(horizontal = 6.dp, vertical = 1.dp),
                     )
                 }
             }
