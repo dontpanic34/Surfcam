@@ -171,6 +171,8 @@ fun LibraryScreen(library: VideoLibrary, learning: LearningRepository, sessionRu
     // Accueil en calendrier ; l'ancienne liste (recherche, filtres, sélection) reste accessible par « Liste détaillée ».
     var oldList by remember { mutableStateOf(false) }
     var reviewEdit by remember { mutableStateOf<String?>(null) }
+    // Film des vagues d'où l'on venait avant d'aller ajuster une vague : on y revient en quittant la revue.
+    var montageAfterReview by remember { mutableStateOf<MontageRequest?>(null) }
     var selectedDay by remember { mutableStateOf<LocalDate?>(null) }
     var shownMonth by remember { mutableStateOf<java.time.YearMonth?>(null) }
     val paths = remember { PathStore(context) }
@@ -277,6 +279,9 @@ fun LibraryScreen(library: VideoLibrary, learning: LearningRepository, sessionRu
                     filmedSessionOf(v)?.let { g ->
                         reviewEdit = v.name.removeSuffix(".mp4")
                         request = null
+                        // Le film des vagues passe avant la revue à l'affichage : on le met de côté le temps d'ajuster.
+                        montageAfterReview = montage
+                        montage = null
                         review = g.startMs
                     }
                 },
@@ -355,6 +360,8 @@ fun LibraryScreen(library: VideoLibrary, learning: LearningRepository, sessionRu
                 onBack = {
                     review = null
                     reviewEdit = null
+                    montage = montageAfterReview
+                    montageAfterReview = null
                     scope.launch { videos = withContext(Dispatchers.IO) { library.list() } }
                 },
                 editWave = reviewEdit,
