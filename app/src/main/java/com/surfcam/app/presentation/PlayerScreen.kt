@@ -155,6 +155,11 @@ fun PlayerScreen(
     chapters: List<Long> = emptyList(),
     /** Pour les clips rejetés par l'appli : « Garder » les récupère comme vague ; « Rejeter » (onDelete) les supprime. */
     onKeepReject: ((LibraryVideo) -> Unit)? = null,
+    /** Vague d'une session filmée : « Ajuster » la rouvre dans la revue, à sa place dans le film, pour recaler début et fin. */
+    canAdjust: (LibraryVideo) -> Boolean = { false },
+    onAdjust: ((LibraryVideo) -> Unit)? = null,
+    /** « Pas une vague » : la range dans les vagues rejetées (rien n'est supprimé) et note la correction. */
+    onNotWave: ((LibraryVideo) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     var currentKey by remember { mutableStateOf(videos[startIndex.coerceIn(0, videos.lastIndex)].key) }
@@ -579,6 +584,12 @@ fun PlayerScreen(
                 surferHere = n
                 touched()
             })
+        }
+        if (isWaveClip && !VideoNaming.isReject(video.name) && (onAdjust != null || onNotWave != null)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (onAdjust != null && canAdjust(video)) JudgeButton("Ajuster début / fin", false, SurfColors.Aqua) { onAdjust(video) }
+                if (onNotWave != null) JudgeButton("Pas une vague", false, SurfColors.Alert) { onNotWave(video) }
+            }
         }
         if (isReject) {
             val buttons: @Composable () -> Unit = {

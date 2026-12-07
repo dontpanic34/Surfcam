@@ -119,6 +119,9 @@ fun SessionReviewScreen(
     fallback: (all: List<LibraryVideo>, rejected: List<LibraryVideo>) -> List<IndexEntry>,
     onMontage: (title: String, waves: List<LibraryVideo>) -> Unit,
     onBack: () -> Unit,
+    /** Ouvrir directement l'ajustement de cette vague (nom du clip), venue du lecteur ; [onEditConsumed] quand c'est fait. */
+    editWave: String? = null,
+    onEditConsumed: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
@@ -176,7 +179,7 @@ fun SessionReviewScreen(
     LaunchedEffect(prefix) {
         if (!restored && prefix.size >= 2) {
             restored = true
-            ReviewMemory.position[indexKey]?.let { ms ->
+            if (editWave == null) ReviewMemory.position[indexKey]?.let { ms ->
                 var i = 0
                 while (i < prefix.size - 2 && ms >= prefix[i + 1]) i++
                 player.seekTo(i, ms - prefix[i]); positionMs = ms
@@ -204,6 +207,17 @@ fun SessionReviewScreen(
     var whoFor by remember { mutableStateOf<ReviewWave?>(null) }
     var names by remember { mutableStateOf(myWaves.names()) }
     var surferVersion by remember { mutableIntStateOf(0) }
+    LaunchedEffect(data, prefix) {
+        val w = editWave?.let { n -> data?.waves?.firstOrNull { it.entry.name == n } } ?: return@LaunchedEffect
+        if (prefix.size < 2) return@LaunchedEffect
+        adding = Edit(w.entry.startMs, w.entry.endMs, w)
+        val ms = (w.entry.startMs - 3_000).coerceAtLeast(0)
+        var i = 0
+        while (i < prefix.size - 2 && ms >= prefix[i + 1]) i++
+        player.seekTo(i, ms - prefix[i]); positionMs = ms
+        player.play()
+        onEditConsumed()
+    }
 
     val waves = data?.waves ?: emptyList()
     val current = waves.lastOrNull { positionMs in it.entry.startMs..it.entry.endMs }

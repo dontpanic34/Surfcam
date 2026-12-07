@@ -170,6 +170,7 @@ fun LibraryScreen(library: VideoLibrary, learning: LearningRepository, sessionRu
     var review by remember { mutableStateOf<Long?>(null) }
     // Accueil en calendrier ; l'ancienne liste (recherche, filtres, sélection) reste accessible par « Liste détaillée ».
     var oldList by remember { mutableStateOf(false) }
+    var reviewEdit by remember { mutableStateOf<String?>(null) }
     var selectedDay by remember { mutableStateOf<LocalDate?>(null) }
     var shownMonth by remember { mutableStateOf<java.time.YearMonth?>(null) }
     val paths = remember { PathStore(context) }
@@ -242,6 +243,16 @@ fun LibraryScreen(library: VideoLibrary, learning: LearningRepository, sessionRu
     val playable = videos.filter { !it.pending }
     val grouping = SessionGrouper.group(playable.map(::infoOf))
 
+    /** La session filmée (morceaux ou film) dont cette vague est un chapitre, s'il y en a une. */
+    fun filmedSessionOf(v: LibraryVideo): SessionGroup? =
+        grouping.sessions.firstOrNull { g -> (g.parts.isNotEmpty() || g.film != null) && g.waves.any { it.key == v.key } }
+
+    /** Clé de l'index d'une session : nom de sa partie 01 (même recollée en un seul film). */
+    fun indexKeyOf(g: SessionGroup): String {
+        val first = g.parts.minByOrNull { it.partNumber }?.let { byKey[it.key] }
+        return first?.name?.removeSuffix(".mp4") ?: (g.film?.let { byKey[it.key] }?.name?.removeSuffix(".mp4") + " - partie 01")
+    }
+
     val current = request
     if (current != null) {
         val list = current.keys.mapNotNull { byKey[it] }
@@ -261,6 +272,34 @@ fun LibraryScreen(library: VideoLibrary, learning: LearningRepository, sessionRu
                     request = neighbour?.let { n -> PlayRequest(current.keys.filter { it != video.key }, n.key, current.autoAdvance, current.chapters) }
                 },
                 onBack = { request = null },
+                canAdjust = { v -> filmedSessionOf(v) != null },
+                onAdjust = { v ->
+                    filmedSessionOf(v)?.let { g ->
+                        reviewEdit = v.name.removeSuffix(".mp4")
+                        request = null
+                        review = g.startMs
+                    }
+                },
+                onNotWave = { v ->
+                    val at = list.indexOfFirst { it.key == v.key }
+                    val neighbour = list.getOrNull(at + 1) ?: list.getOrNull(at - 1)
+                    scope.launch {
+                        val newName = withContext(Dispatchers.IO) { library.demoteToReject(v) }
+                        if (newName == null) { message = "Impossible de ranger cette vague."; return@launch }
+                        withContext(Dispatchers.IO) {
+                            val old = v.name.removeSuffix(".mp4")
+                            com.surfcam.app.data.library.MyWaves(context).rename(old, newName)
+                            val g = filmedSessionOf(v)
+                            val store = com.surfcam.app.data.library.SessionIndexStore(context)
+                            if (g != null) store.update(indexKeyOf(g), old, newName, com.surfcam.app.domain.library.IndexEntry.Kind.REJECTED)
+                            val day = java.text.SimpleDateFormat("yyyy-MM-dd", Locale.FRANCE).format(java.util.Date(startOf(v)))
+                            store.logCorrection(day, "lecteur · PAS UNE VAGUE · $old → $newName")
+                            videos = library.list()
+                        }
+                        message = "Rangée dans « Vagues rejetées » (rien n'est supprimé)."
+                        request = neighbour?.let { n -> PlayRequest(current.keys.filter { it != v.key }, n.key, current.autoAdvance, current.chapters) }
+                    }
+                },
             )
             return
         }
@@ -314,8 +353,11 @@ fun LibraryScreen(library: VideoLibrary, learning: LearningRepository, sessionRu
                 },
                 onBack = {
                     review = null
+                    reviewEdit = null
                     scope.launch { videos = withContext(Dispatchers.IO) { library.list() } }
                 },
+                editWave = reviewEdit,
+                onEditConsumed = { reviewEdit = null },
             )
             return
         }
