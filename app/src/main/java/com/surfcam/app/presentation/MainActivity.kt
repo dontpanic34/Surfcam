@@ -53,6 +53,16 @@ class MainActivity : ComponentActivity() {
             val library = remember { VideoLibrary(applicationContext) }
             BackHandler(enabled = showLibrary) { showLibrary = false }
             val enginePhase by engine.state.collectAsStateWithLifecycle()
+            // Arrêt automatique faute de place (ou de batterie) : on laisse 3 s pour refermer les fichiers et afficher la raison,
+            // puis l'appli se ferme (l'écran restait allumé sinon). Une demande vieille de plus de 5 min est ignorée.
+            LaunchedEffect(enginePhase.quitAtMs, enginePhase.phase) {
+                val at = enginePhase.quitAtMs
+                if (at > 0 && enginePhase.phase != Phase.RUNNING && enginePhase.phase != Phase.STARTING) {
+                    kotlinx.coroutines.delay(3_000)
+                    engine.quitHandled()
+                    if (System.currentTimeMillis() - at < 5 * 60_000L) finishAndRemoveTask()
+                }
+            }
             BackHandler(enabled = !showLibrary && showCamera && enginePhase.phase != Phase.RUNNING && enginePhase.phase != Phase.STARTING) { showCamera = false }
             var hasCamera by remember {
                 mutableStateOf(ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED)

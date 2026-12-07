@@ -91,6 +91,11 @@ data class EngineState(
     val sessionPart: Int = 0,
     /** Raison de l'arrêt automatique de la dernière session (espace, chaleur, batterie) ; null sinon. */
     val endedReason: String? = null,
+    /**
+     * Heure (ms) d'un arrêt automatique pour lequel l'appli doit se fermer toute seule (plus de place, batterie vide) :
+     * sinon l'écran reste allumé et vide la batterie pour rien. 0 = pas de fermeture demandée.
+     */
+    val quitAtMs: Long = 0L,
     /** Bilan de la dernière session : ce qui a été enregistré (affiché une fois la session arrêtée). */
     val lastSummary: String? = null,
     val lastClip: String? = null,
@@ -416,7 +421,7 @@ class RecordingEngine(private val context: Context) {
 
     /** Efface le message de fin de session ou d'arrêt automatique une fois lu. */
     fun dismissNotice() {
-        _state.update { it.copy(endedReason = null, lastSummary = null, message = null) }
+        _state.update { it.copy(endedReason = null, lastSummary = null, message = null, quitAtMs = 0L) }
     }
 
     /** Change la couleur du manchon recherché, même pendant l'aperçu ou une session. */
@@ -910,7 +915,7 @@ class RecordingEngine(private val context: Context) {
         if (_state.value.phase != Phase.RUNNING) return
         val free = freeBytes()
         if (free <= STOP_FREE_BYTES) {
-            safeStop("Il reste moins de 800 Mo d'espace libre")
+            safeStop("Il reste moins de 800 Mo d'espace libre", quit = true)
             return
         }
         if (free <= WARN_FREE_BYTES && !lowSpaceWarned) {
@@ -923,7 +928,7 @@ class RecordingEngine(private val context: Context) {
         if (battery?.second == true) chargedDuringSession = true
         follower?.let { f -> _state.update { it.copy(gimbalStatus = f.status()) } }
         if (battery != null && battery.first <= STOP_BATTERY_PERCENT && !battery.second) {
-            safeStop("Batterie presque vide (${battery.first} %)")
+            safeStop("Batterie presque vide (${battery.first} %)", quit = true)
             return
         }
         checkThermal(_state.value.thermalStatus)
@@ -1065,10 +1070,13 @@ class RecordingEngine(private val context: Context) {
     }
 
     /** Arrête la session proprement : les fichiers en cours sont refermés avant de couper, puis l'utilisateur est prévenu. */
-    private fun safeStop(reason: String) {
-        SessionLog.ev("arrêt", reason)
-        _state.update { it.copy(endedReason = reason) }
-        alert("SurfCam a arrêté la session", "$reason. Tes vidéos sont sauvegardées.")
+    /** L'écran a pris acte de la fermeture demandée : on ne la redemande pas à la prochaine ouverture. */
+    fun quitHandled() = _state.update { it.copy(quitAtMs = 0L) }
+
+    private fun safeStop(reason: String, quit: Boolean = false) {
+        SessionLog.ev("arrêt", reason + if (quit) " · l'appli se ferme" else "")
+        _state.update { it.copy(endedReason = reason, quitAtMs = if (quit) System.currentTimeMillis() else 0L) }
+        alert("SurfCam a arrêté la session", "$reason. Tes vidéos sont sauvegardées." + if (quit) " L'appli s'est fermée pour ne pas vider la batterie." else "")
         stop()
         context.startService(Intent(context, RecordingService::class.java).setAction(RecordingService.ACTION_STOP))
     }
