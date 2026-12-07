@@ -48,7 +48,25 @@ class ReplayJournalTest {
             val s = refSec + (t - refUs) / 1e6
             return "%02d:%02d:%04.1f".format((s / 3600).toInt(), (s / 60 % 60).toInt(), s % 60)
         }
-        val brain = SurfBrain(Subject.EVERYONE, 0.0)
+        // SURFCAM_RIDECFG="uprightFactor=1.6,minUprightPoints=2" : essayer un réglage de la détection sur le journal.
+        var rideCfg = com.surfcam.core.ride.RideConfig()
+        System.getenv("SURFCAM_RIDECFG")?.split(',')?.filter { it.contains('=') }?.forEach { kv ->
+            val (k, v) = kv.split('=').map { it.trim() }
+            rideCfg = when (k) {
+                "uprightFactor" -> rideCfg.copy(uprightFactor = v.toDouble())
+                "minUprightPoints" -> rideCfg.copy(minUprightPoints = v.toInt())
+                "heightPercentile" -> rideCfg.copy(heightPercentile = v.toDouble())
+                "uprightLookBackUs" -> rideCfg.copy(uprightLookBackUs = v.toLong())
+                "uprightWithinUs" -> rideCfg.copy(uprightWithinUs = v.toLong())
+                "minPathBodies" -> rideCfg.copy(minPathBodies = v.toDouble())
+                "minRideUs" -> rideCfg.copy(minRideUs = v.toLong())
+                "startSpeed" -> rideCfg.copy(startSpeed = v.toDouble())
+                "minStandingAspect" -> rideCfg.copy(minStandingAspect = v.toDouble())
+                "votesNeeded" -> rideCfg.copy(votesNeeded = v.toInt())
+                else -> error("réglage inconnu : $k")
+            }
+        }
+        val brain = SurfBrain(Subject.EVERYONE, 0.0, rideConfig = rideCfg)
         val hfovFix = System.getenv("SURFCAM_HFOV")?.toDouble()
         fun fix(f: com.surfcam.core.model.Frame) = if (hfovFix == null) f else f.copy(camera = com.surfcam.core.geometry.CameraModel(f.camera.widthPx, f.camera.heightPx, hfovFix))
         val stats = HashMap<Int, Stat>()

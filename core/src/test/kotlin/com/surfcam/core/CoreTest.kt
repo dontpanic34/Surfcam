@@ -110,8 +110,8 @@ class CoreTest {
             val heading = if (sec < 21) 0.0 else (az - 1.0)
             val x = tele.xForAzimuthOffset(az - heading)
             val y = tele.yForElevationOffset(el)
-            // Assis : 30 px (tête et buste) ; debout sur la vague : 65 px.
-            val h = if (sec in 20.0..28.0) 65.0 else 30.0
+            // Assis : 30 px (tête et buste) ; debout sur la vague : 75 px (×2,5, comme les vraies vagues du 07/12).
+            val h = if (sec in 20.0..28.0) 75.0 else 30.0
             val tracks = tracker.update(WorldProjection.observeAll(frame(t, heading, x to y, h = h, aspect = aspect)), t)
             // Une image sur sept ratée pendant la vague : la confirmation ne doit pas repartir de zéro.
             val missed = sec in 20.0..28.0 && (t / 500_000) % 7 == 3L

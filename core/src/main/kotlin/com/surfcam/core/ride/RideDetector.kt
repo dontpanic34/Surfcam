@@ -10,7 +10,7 @@ import kotlin.math.hypot
  * (l'ancien apprentissage en ligne relevait ses seuils en ne voyant que les vagues déjà gardées, et faisait reculer l'appli).
  */
 data class RideConfig(
-    val version: String = "R6",
+    val version: String = "R7",
     /** Fenêtre de mesure de la vitesse au déclenchement. */
     val speedWindowUs: Long = 800_000,
     /** Vitesse (longueurs de corps par seconde, repère fixe) à dépasser pour voter « départ ». */
@@ -54,6 +54,13 @@ data class RideConfig(
      * surf perdu. Le déclenchement, lui, reste à une image (le clip remonte de 5 s, on ne veut pas rater le take-off).
      */
     val minUprightPoints: Int = 3,
+    /**
+     * R7 (07/12, tri complet des 40 min par l'utilisateur : 16 vraies vagues, 63 fausses) : au moins une image où le surfeur
+     * est [minMaxHeightRatio] fois plus haut qu'assis. Les vraies vagues montent à ×2,5–4,7 ; les fausses restantes (assis qui
+     * se redressent, deux têtes fusionnées) plafonnent vers ×1,9–2,3. Rejoué : 7 fausses → 3, aucune vraie perdue, ni le 07/12
+     * ni le 12/11 (vague la plus juste à ×2,48 les deux jours, d'où la marge).
+     */
+    val minMaxHeightRatio: Double = 2.3,
     /** Course close (rejet) si personne n'a été vu debout dans ce délai après le départ : la caméra arrête de la suivre. */
     val uprightWithinUs: Long = 3_000_000,
     /** Le départ réel peut précéder le déclenchement : on regarde aussi un peu avant. */
@@ -295,6 +302,8 @@ class RideDetector(val config: RideConfig = RideConfig()) {
             f.pathBodies < minPath -> false to "trajet trop court (%.1f corps < %.1f)".format(f.pathBodies, minPath)
             f.uprightPoints in 1 until config.minUprightPoints ->
                 false to "vu debout sur %d image(s) seulement, il en faut %d".format(f.uprightPoints, config.minUprightPoints)
+            f.uprightPoints > 0 && f.maxHeightRatio > 0 && f.maxHeightRatio < config.minMaxHeightRatio ->
+                false to "pas assez grand debout (taille max ×%.1f d'un surfeur assis, il faut ×%.1f)".format(f.maxHeightRatio, config.minMaxHeightRatio)
             f.uprightPoints == 0 -> false to "jamais vu debout (taille max ×%.1f d'un surfeur assis, il faut ×%.1f)".format(f.maxHeightRatio, config.uprightFactor)
             else -> true to "vague (%.1f s, %.1f corps, taille max ×%.1f)".format(f.durationUs / 1e6, f.pathBodies, f.maxHeightRatio)
         }

@@ -89,6 +89,12 @@ session, ne relis pas de gros fichiers inutilement.
     son départ si elle est plus petite). Course close (rejet) si personne n'est vu debout 3 s après le départ. Pilote : ne tourne
     plus vers un simple « départ possible » sauf s'il approche du bord (60 % du demi-champ) ; pendant une vague, cible cachée
     depuis 0,4 s (tube, écume) → la caméra attend où elle l'a vue au lieu de continuer sur sa lancée.
+13. **07/12 — R6 puis R7** : R6 = au moins 3 images « debout » pour garder. R7 = au moins une image à ×2,3 la taille assise.
+    Vérité terrain : l'utilisateur a trié les 40 min du 07/12 dans la revue (« Copier le bilan ») : 14 gardées, 2 ajoutées,
+    63 rejetées. Rejoué (outil `cmp_bilan.py`, horloge partie 01 = 12:20:12.8) : R4 15/16 vraies et 89 fausses ; R6 14/16 et 7 ;
+    R7 14/16 et 3. Ratées : n° 30 (othman, 3,9 s juste après la 29, aucune piste ne bouge dans le journal) et n° 58 (othman,
+    piste jamais vue « debout » au vote ; rattrapée avec uprightFactor 1,6 + 2 images mais 17 fausses). 12/11 : aucune vraie
+    perdue (la plus juste à ×2,48). Le rejeu réutilise les mouvements de caméra de l'ancienne version.
 
 ## 6. Ce qui a été étudié et appris
 
