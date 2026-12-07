@@ -882,7 +882,7 @@ private fun JudgeButton(text: String, selected: Boolean, color: Color, onClick: 
 }
 
 /** Ouvre le partage Android pour le clip : messagerie, réseaux, Drive… */
-private fun shareVideo(context: android.content.Context, video: LibraryVideo) {
+internal fun shareVideo(context: android.content.Context, video: LibraryVideo) {
     val send = android.content.Intent(android.content.Intent.ACTION_SEND)
         .setType("video/mp4")
         .putExtra(android.content.Intent.EXTRA_STREAM, video.uri)

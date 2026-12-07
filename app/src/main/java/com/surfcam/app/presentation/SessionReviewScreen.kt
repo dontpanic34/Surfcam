@@ -173,6 +173,8 @@ fun SessionReviewScreen(
     }
 
     var message by remember { mutableStateOf<String?>(null) }
+    /** Nom du clip qu'on vient d'ajouter ou d'ajuster : un bouton « Partager » s'affiche à côté du message. */
+    var justSaved by remember { mutableStateOf<String?>(null) }
     var adding by remember { mutableStateOf<Edit?>(null) }
     val day = remember(sessionStartMs) { java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.FRANCE).format(java.util.Date(sessionStartMs)) }
     fun log(text: String) = index.logCorrection(day, "session $firstPart · $text")
@@ -185,6 +187,7 @@ fun SessionReviewScreen(
     val current = waves.firstOrNull { positionMs in it.entry.startMs..it.entry.endMs }
 
     fun setKind(w: ReviewWave, keep: Boolean) {
+        justSaved = null
         busy = true
         scope.launch {
             val newName = withContext(Dispatchers.IO) {
@@ -237,6 +240,7 @@ fun SessionReviewScreen(
             }
             busy = false
             adding = null
+            justSaved = if (result.first == null) result.second else null
             message = result.first?.let { "Impossible : $it" } ?: if (target == null) "Vague ajoutée : ${result.second}" else "Vague ajustée : ${result.second}"
             reload++
         }
@@ -301,7 +305,17 @@ fun SessionReviewScreen(
                     colors = ButtonDefaults.buttonColors(containerColor = AddedColor),
                 ) { Text("+ Vague ici", color = Color.Black, fontWeight = FontWeight.Bold) }
             }
-            message?.let { Text(it, color = SurfColors.Warn, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) }
+            message?.let {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(it, color = SurfColors.Warn, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                    val saved = justSaved?.let { n -> waves.firstOrNull { w -> w.entry.name == n } }
+                    if (saved != null) {
+                        TextButton(onClick = { player.pause(); log("PARTAGÉE · ${saved.entry.name}"); shareVideo(context, saved.video) }) {
+                            Text("Partager", color = SurfColors.Aqua, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
 
             // Liste des vagues, puis les films par surfeur.
             val listState = androidx.compose.foundation.lazy.rememberLazyListState()
@@ -320,6 +334,7 @@ fun SessionReviewScreen(
                         thumb = { myWaves.silhouette(w.video.name) ?: library.thumbnail(w.video, 160, 90) },
                         playingNow = current == w,
                         onPlay = { seek(w.entry.startMs - 1000); player.play() },
+                        onShare = { player.pause(); log("PARTAGÉE · ${w.entry.name}"); shareVideo(context, w.video) },
                         onWho = { whoFor = w },
                         onToggle = { setKind(w, keep = w.entry.kind == IndexEntry.Kind.REJECTED) },
                         onAdjust = { player.pause(); adding = Edit(w.entry.startMs, w.entry.endMs, w); seek(w.entry.startMs) },
@@ -553,6 +568,7 @@ private fun WaveRow(
     thumb: () -> android.graphics.Bitmap?,
     playingNow: Boolean,
     onPlay: () -> Unit,
+    onShare: () -> Unit,
     onWho: () -> Unit,
     onToggle: () -> Unit,
     onAdjust: () -> Unit,
@@ -562,7 +578,9 @@ private fun WaveRow(
     val color = colorOf(w.entry.kind)
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp).clip(RoundedCornerShape(10.dp))
-            .background(if (playingNow) SurfColors.Line else SurfColors.Card).clickable(onClick = onPlay).padding(8.dp),
+            .background(if (playingNow) SurfColors.Line else SurfColors.Card)
+            .border(if (playingNow) 2.dp else 0.dp, if (playingNow) SurfColors.Aqua else Color.Transparent, RoundedCornerShape(10.dp))
+            .clickable(onClick = onPlay).padding(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.width(5.dp).height(44.dp).clip(RoundedCornerShape(3.dp)).background(color))
@@ -572,7 +590,16 @@ private fun WaveRow(
         }
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
-            Text("$number · $clock", color = SurfColors.Foam, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("$number · $clock", color = SurfColors.Foam, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                if (playingNow) {
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        "▶ en lecture", color = SurfColors.OnAqua, fontSize = 11.sp, fontWeight = FontWeight.Bold,
+                        modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(SurfColors.Aqua).padding(horizontal = 6.dp, vertical = 1.dp),
+                    )
+                }
+            }
             Text(
                 when (w.entry.kind) {
                     IndexEntry.Kind.KEPT -> "Gardée par l'appli"
@@ -582,6 +609,8 @@ private fun WaveRow(
                 color = color, fontSize = 12.sp,
             )
         }
+        ShareIcon(onClick = onShare)
+        Spacer(Modifier.width(4.dp))
         Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(
                 who ?: "Qui ?",
@@ -601,6 +630,23 @@ private fun WaveRow(
                 color = SurfColors.Muted, fontSize = 12.sp,
                 modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(enabled = enabled, onClick = onToggle).padding(horizontal = 6.dp, vertical = 3.dp),
             )
+        }
+    }
+}
+
+/** Icône « partager » (trois points reliés), dessinée à la main : touche-la pour envoyer le clip. */
+@Composable
+private fun ShareIcon(onClick: () -> Unit) {
+    Box(Modifier.size(44.dp).clip(CircleShape).clickable(onClick = onClick), contentAlignment = Alignment.Center) {
+        Canvas(Modifier.size(22.dp)) {
+            val c = SurfColors.Aqua
+            val r = size.width * 0.13f
+            val a = Offset(size.width * 0.78f, size.height * 0.18f)
+            val b = Offset(size.width * 0.22f, size.height * 0.5f)
+            val d = Offset(size.width * 0.78f, size.height * 0.82f)
+            drawLine(c, a, b, strokeWidth = size.width * 0.08f)
+            drawLine(c, b, d, strokeWidth = size.width * 0.08f)
+            drawCircle(c, r, a); drawCircle(c, r, b); drawCircle(c, r, d)
         }
     }
 }
