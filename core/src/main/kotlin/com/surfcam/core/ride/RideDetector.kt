@@ -10,7 +10,7 @@ import kotlin.math.hypot
  * (l'ancien apprentissage en ligne relevait ses seuils en ne voyant que les vagues déjà gardées, et faisait reculer l'appli).
  */
 data class RideConfig(
-    val version: String = "R5",
+    val version: String = "R6",
     /** Fenêtre de mesure de la vitesse au déclenchement. */
     val speedWindowUs: Long = 800_000,
     /** Vitesse (longueurs de corps par seconde, repère fixe) à dépasser pour voter « départ ». */
@@ -48,6 +48,12 @@ data class RideConfig(
      * tout le monde attend assis). Est « debout » une silhouette au moins [uprightFactor] fois plus haute que cette référence.
      */
     val uprightFactor: Double = 1.8,
+    /**
+     * R6 (07/12, vérifié sur 28 extraits vidéo) : il faut au moins [minUprightPoints] images « debout » pour garder la vague.
+     * Une seule image haute est souvent un accident (deux personnes fusionnées, écume) : 8 fausses vagues en moins, aucun vrai
+     * surf perdu. Le déclenchement, lui, reste à une image (le clip remonte de 5 s, on ne veut pas rater le take-off).
+     */
+    val minUprightPoints: Int = 3,
     /** Course close (rejet) si personne n'a été vu debout dans ce délai après le départ : la caméra arrête de la suivre. */
     val uprightWithinUs: Long = 3_000_000,
     /** Le départ réel peut précéder le déclenchement : on regarde aussi un peu avant. */
@@ -287,6 +293,8 @@ class RideDetector(val config: RideConfig = RideConfig()) {
         return when {
             f.durationUs < minDur -> false to "trop courte (%.1f s < %.1f s)".format(f.durationUs / 1e6, minDur / 1e6)
             f.pathBodies < minPath -> false to "trajet trop court (%.1f corps < %.1f)".format(f.pathBodies, minPath)
+            f.uprightPoints in 1 until config.minUprightPoints ->
+                false to "vu debout sur %d image(s) seulement, il en faut %d".format(f.uprightPoints, config.minUprightPoints)
             f.uprightPoints == 0 -> false to "jamais vu debout (taille max ×%.1f d'un surfeur assis, il faut ×%.1f)".format(f.maxHeightRatio, config.uprightFactor)
             else -> true to "vague (%.1f s, %.1f corps, taille max ×%.1f)".format(f.durationUs / 1e6, f.pathBodies, f.maxHeightRatio)
         }
