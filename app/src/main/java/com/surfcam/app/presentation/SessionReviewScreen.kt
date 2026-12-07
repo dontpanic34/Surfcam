@@ -53,6 +53,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -272,7 +273,7 @@ fun SessionReviewScreen(
             }
 
             // Fil de lecture avec les vagues.
-            Timeline(totalMs, positionMs, waves, onSeek = { seek(it) }, modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp))
+            Timeline(totalMs, positionMs, waves, sessionStartMs, onSeek = { seek(it) }, modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp))
             Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text(clockOf(sessionStartMs + positionMs), color = SurfColors.Foam, fontSize = 13.sp)
                 Text("${durationText(positionMs)} / ${durationText(totalMs)}", color = SurfColors.Muted, fontSize = 13.sp)
@@ -303,7 +304,12 @@ fun SessionReviewScreen(
             message?.let { Text(it, color = SurfColors.Warn, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) }
 
             // Liste des vagues, puis les films par surfeur.
-            LazyColumn(Modifier.fillMaxWidth().weight(1f).padding(top = 4.dp)) {
+            val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+            LaunchedEffect(current?.entry?.name) {
+                val i = current?.let { waves.indexOf(it) } ?: -1
+                if (i >= 0) listState.animateScrollToItem(i)
+            }
+            LazyColumn(Modifier.fillMaxWidth().weight(1f).padding(top = 4.dp), state = listState) {
                 items(waves, key = { it.entry.name }) { w ->
                     val who = remember(w.entry.name, surferVersion) { myWaves.surferOf(w.video.name) }
                     WaveRow(
@@ -415,27 +421,126 @@ fun SessionReviewScreen(
     }
 }
 
+/** Durée visible dans le fil zoomé : assez court pour que chaque vague soit un bloc bien large, avec son numéro. */
+private const val ZOOM_WINDOW_MS = 4 * 60_000L
+
+/**
+ * Le fil de lecture en deux étages :
+ *  - en haut, un fil zoomé sur 4 minutes autour de l'endroit où l'on est : chaque vague y est un bloc large avec son numéro
+ *    (le même que dans la liste), l'heure est marquée chaque minute ; on le fait glisser du doigt pour avancer ou reculer
+ *    finement, on touche un bloc pour aller au début de la vague ;
+ *  - en bas, toute la session en petit, avec un cadre qui montre la partie zoomée ; on le touche pour sauter loin.
+ */
 @Composable
-private fun Timeline(totalMs: Long, positionMs: Long, waves: List<ReviewWave>, onSeek: (Long) -> Unit, modifier: Modifier = Modifier) {
-    Canvas(
-        modifier.height(40.dp)
-            .pointerInput(totalMs) { detectTapGestures { o -> if (totalMs > 0) onSeek((o.x / size.width * totalMs).toLong()) } }
-            .pointerInput(totalMs) { detectHorizontalDragGestures { change, _ -> if (totalMs > 0) onSeek((change.position.x / size.width * totalMs).toLong()) } },
-    ) {
-        if (totalMs <= 0) return@Canvas
-        val w = size.width
-        val bandTop = 2f
-        val bandH = size.height * 0.5f
-        val trackY = size.height * 0.78f
-        drawRect(Color(0xFF26394A), topLeft = Offset(0f, trackY - 3f), size = Size(w, 6f))
-        drawRect(Color(0xFF3CC8B4), topLeft = Offset(0f, trackY - 3f), size = Size(w * positionMs / totalMs, 6f))
-        waves.forEach { v ->
-            val x0 = w * v.entry.startMs / totalMs
-            val x1 = (w * v.entry.endMs / totalMs).coerceAtLeast(x0 + 4f)
-            drawRect(colorOf(v.entry.kind), topLeft = Offset(x0, bandTop), size = Size(x1 - x0, bandH))
+private fun Timeline(
+    totalMs: Long,
+    positionMs: Long,
+    waves: List<ReviewWave>,
+    sessionStartMs: Long,
+    onSeek: (Long) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val window = ZOOM_WINDOW_MS.coerceAtMost(totalMs.coerceAtLeast(1))
+    val from = (positionMs - window / 2).coerceIn(0, (totalMs - window).coerceAtLeast(0))
+    val latestPos = androidx.compose.runtime.rememberUpdatedState(positionMs)
+    val latestFrom = androidx.compose.runtime.rememberUpdatedState(from)
+    val latestWaves = androidx.compose.runtime.rememberUpdatedState(waves)
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val labelPaint = remember(density) {
+        android.graphics.Paint().apply { isAntiAlias = true; color = 0xFF9FB3C2.toInt(); textSize = with(density) { 11.sp.toPx() } }
+    }
+    val numberPaint = remember(density) {
+        android.graphics.Paint().apply {
+            isAntiAlias = true; color = android.graphics.Color.BLACK; textSize = with(density) { 12.sp.toPx() }
+            typeface = android.graphics.Typeface.DEFAULT_BOLD; textAlign = android.graphics.Paint.Align.CENTER
         }
-        val px = w * positionMs / totalMs
-        drawRect(Color.White, topLeft = Offset(px - 1.5f, 0f), size = Size(3f, size.height))
+    }
+    Column(modifier) {
+        // Fil zoomé.
+        Canvas(
+            Modifier.fillMaxWidth().height(58.dp)
+                .pointerInput(totalMs) {
+                    detectTapGestures { o ->
+                        if (totalMs <= 0) return@detectTapGestures
+                        val t = latestFrom.value + (o.x / size.width * window).toLong()
+                        val hit = latestWaves.value.firstOrNull { t in it.entry.startMs..it.entry.endMs }
+                        onSeek(hit?.entry?.startMs ?: t)
+                    }
+                }
+                .pointerInput(totalMs) {
+                    // Glisser le fil comme une pellicule : vers la gauche on avance, vers la droite on recule.
+                    var pos = 0L
+                    detectHorizontalDragGestures(
+                        onDragStart = { pos = latestPos.value },
+                        onHorizontalDrag = { change, dx ->
+                            change.consume()
+                            pos = (pos - (dx / size.width * window).toLong()).coerceIn(0, totalMs)
+                            onSeek(pos)
+                        },
+                    )
+                },
+        ) {
+            if (totalMs <= 0) return@Canvas
+            val w = size.width
+            fun x(t: Long) = w * (t - from) / window
+            val bandTop = 4f
+            val bandH = size.height * 0.58f
+            drawRect(Color(0xFF16242F), topLeft = Offset(0f, bandTop), size = Size(w, bandH))
+            // Repères : un trait toutes les 30 s, l'heure à chaque minute pleine.
+            val clock0 = sessionStartMs + from
+            var tick = ((clock0 + 29_999) / 30_000) * 30_000
+            while (tick <= sessionStartMs + from + window) {
+                val tx = x(tick - sessionStartMs)
+                val full = tick % 60_000 == 0L
+                drawRect(Color(0xFF3A5163), topLeft = Offset(tx - 0.5f, bandTop + bandH), size = Size(1f, if (full) 10f else 5f))
+                if (full) {
+                    val label = clockOf(tick).dropLast(3)
+                    val lw = labelPaint.measureText(label)
+                    drawContext.canvas.nativeCanvas.drawText(label, (tx - lw / 2).coerceIn(0f, w - lw), size.height - 2f, labelPaint)
+                }
+                tick += 30_000
+            }
+            // Les vagues, avec leur numéro dans la liste.
+            waves.forEachIndexed { i, v ->
+                if (v.entry.endMs < from || v.entry.startMs > from + window) return@forEachIndexed
+                val x0 = x(v.entry.startMs).coerceAtLeast(0f)
+                val x1 = x(v.entry.endMs).coerceAtMost(w).coerceAtLeast(x0 + 4f)
+                val r = androidx.compose.ui.geometry.CornerRadius(6f, 6f)
+                drawRoundRect(colorOf(v.entry.kind), topLeft = Offset(x0 + 1f, bandTop), size = Size(x1 - x0 - 2f, bandH), cornerRadius = r)
+                val label = "${i + 1}"
+                if (x1 - x0 > numberPaint.measureText(label) + 6f) {
+                    drawContext.canvas.nativeCanvas.drawText(label, (x0 + x1) / 2, bandTop + bandH / 2 + numberPaint.textSize / 3, numberPaint)
+                }
+            }
+            val px = x(positionMs)
+            drawRect(Color.White, topLeft = Offset(px - 1.5f, 0f), size = Size(3f, bandTop + bandH + 4f))
+        }
+        // Toute la session en petit.
+        Canvas(
+            Modifier.fillMaxWidth().height(22.dp).padding(top = 4.dp)
+                .pointerInput(totalMs) { detectTapGestures { o -> if (totalMs > 0) onSeek((o.x / size.width * totalMs).toLong()) } }
+                .pointerInput(totalMs) {
+                    detectHorizontalDragGestures { change, _ ->
+                        change.consume()
+                        if (totalMs > 0) onSeek((change.position.x / size.width * totalMs).toLong().coerceIn(0, totalMs))
+                    }
+                },
+        ) {
+            if (totalMs <= 0) return@Canvas
+            val w = size.width
+            val h = size.height
+            drawRect(Color(0xFF16242F), size = Size(w, h))
+            waves.forEach { v ->
+                val x0 = w * v.entry.startMs / totalMs
+                val x1 = (w * v.entry.endMs / totalMs).coerceAtLeast(x0 + 2f)
+                drawRect(colorOf(v.entry.kind).copy(alpha = 0.8f), topLeft = Offset(x0, h * 0.25f), size = Size(x1 - x0, h * 0.5f))
+            }
+            // Cadre de la partie zoomée.
+            val f0 = w * from / totalMs
+            val f1 = w * (from + window) / totalMs
+            drawRect(Color.White.copy(alpha = 0.18f), topLeft = Offset(f0, 0f), size = Size(f1 - f0, h))
+            drawRect(Color.White, topLeft = Offset(f0, 0f), size = Size(f1 - f0, h), style = androidx.compose.ui.graphics.drawscope.Stroke(2f))
+        }
     }
 }
 
