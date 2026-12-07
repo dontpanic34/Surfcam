@@ -157,7 +157,9 @@ fun SessionReviewScreen(
     var positionMs by remember { mutableLongStateOf(0L) }
     var playing by remember { mutableStateOf(false) }
     var speed by remember { mutableStateOf(1f) }
-    LaunchedEffect(player) {
+    // Suit la lecture en continu. Relancé quand les durées des morceaux sont connues : avant, la boucle gardait une table vide
+    // et le curseur ne bougeait que lorsqu'on sautait quelque part.
+    LaunchedEffect(player, prefix) {
         while (true) {
             val i = player.currentMediaItemIndex
             if (i in 0 until prefix.size - 1) positionMs = prefix[i] + player.currentPosition.coerceAtLeast(0)
