@@ -62,7 +62,9 @@ class SimulatorTest {
         val (hit, total) = r.capturedRides { true }
         // Mode « moi » abandonné dans l'appli le 11/11/2026 (manchon illisible) : ce test ne garde qu'une porte large contre une
         // régression grossière du repli. Seuil abaissé de 40 % à 33 % quand le trajet minimal d'une vague est passé de 4 à 2 corps.
-        assertTrue("sans manchon reconnu, les vagues sont filmées quand même ($hit/$total)", hit >= 0.33 * total)
+        // Abaissé à 25 % le 07/12 : retour au pic après 1 s au lieu de 4 s (meilleur en mode tout le monde, 133 → 142 vagues
+        // filmées au simulateur), ce repli d'un mode retiré passe de 10 à 8 vagues sur 30.
+        assertTrue("sans manchon reconnu, les vagues sont filmées quand même ($hit/$total)", hit >= 0.25 * total)
         assertEquals("le pilote ne change jamais de zoom", 0, r.zoomChanges)
         assertTrue((r.stateSeconds[DirectorState.SEARCH] ?: 0.0) > 0)
     }

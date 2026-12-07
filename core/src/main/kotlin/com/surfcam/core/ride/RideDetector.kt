@@ -126,7 +126,7 @@ sealed interface RideEvent {
  */
 class RideDetector(val config: RideConfig = RideConfig()) {
 
-    private data class Vote(val timeUs: Long, val ok: Boolean)
+    private data class Vote(val timeUs: Long, val ok: Boolean, val moving: Boolean = ok)
 
     private val votes = HashMap<Int, ArrayDeque<Vote>>()
 
@@ -228,9 +228,10 @@ class RideDetector(val config: RideConfig = RideConfig()) {
             // R5 : il faut aussi qu'il soit debout (plus haut qu'un surfeur assis) sur la fenêtre de mesure. Le clip remonte de 5 s :
             // attendre qu'il se lève ne fait pas perdre le take-off.
             val upright = uprightCount(windowOf(t, now), seatedBefore(t, now - config.uprightLookBackUs)) != 0
-            val ok = m.speed >= config.startSpeed && m.horizontalShare >= config.minHorizontalShare && m.aspect >= config.minStandingAspect && upright
+            val moving = m.speed >= config.startSpeed && m.horizontalShare >= config.minHorizontalShare && m.aspect >= config.minStandingAspect
+            val ok = moving && upright
             val q = votes.getOrPut(t.id) { ArrayDeque() }
-            q.addLast(Vote(now, ok))
+            q.addLast(Vote(now, ok, moving))
             while (q.isNotEmpty() && now - q.first().timeUs > config.voteWindowUs) q.removeFirst()
             lastMeasures[t.id] = "v %.1f h %.0f%% a %.2f votes %d/%d".format(m.speed, 100 * m.horizontalShare, m.aspect, q.count { it.ok }, q.size)
             val yes = q.filter { it.ok }
@@ -239,8 +240,11 @@ class RideDetector(val config: RideConfig = RideConfig()) {
                 if (best == null || firstYes < best.second) best = t to firstYes
             }
         }
-        candidateTrackId = votes.entries.filter { (id, q) -> q.any { it.ok } && tracks.any { it.id == id } }
-            .maxByOrNull { (_, q) -> q.count { it.ok } * 10_000_000L + q.last { it.ok }.timeUs / 1_000_000 }?.key
+        // Départ possible (la caméra seule s'en sert, et seulement près du bord) : il suffit qu'il file, même pas encore vu
+        // debout. Un surfeur lointain paraît petit au début : attendre qu'il soit « debout » laissait la caméra immobile
+        // pendant qu'il sortait du champ (12:39 le 07/12, Étienne parti au bord, vu debout 6 s plus tard seulement).
+        candidateTrackId = votes.entries.filter { (id, q) -> q.any { it.moving } && tracks.any { it.id == id } }
+            .maxByOrNull { (_, q) -> q.count { it.moving } * 10_000_000L + q.last { it.moving }.timeUs / 1_000_000 }?.key
         return best
     }
 

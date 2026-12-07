@@ -37,8 +37,12 @@ data class DirectorConfig(
     val initialSearchAfterUs: Long = 4_000_000,
     /** Une cible perdue est encore visée là où elle devait aller pendant ce délai. */
     val coastUs: Long = 1_500_000,
-    /** Mode tout le monde : après une vague, délai avant de revenir au pic. */
-    val returnToPeakAfterUs: Long = 4_000_000,
+    /**
+     * Mode tout le monde : après une vague, délai avant de revenir au pic. 4 s jusqu'au 07/12 : la caméra restait là où la vague
+     * s'était finie et ratait le départ suivant (12:39, Étienne puis Dorian partis pendant qu'elle regardait ailleurs ; Othman,
+     * parti alors qu'elle était revenue, bien cadré). Le clip garde de toute façon sa fin.
+     */
+    val returnToPeakAfterUs: Long = 1_000_000,
     /** Recherche : temps passé sur chaque direction (il faut plusieurs images pour voir le manchon). */
     val searchDwellUs: Long = 2_500_000,
     /** Recherche : écart entre deux directions, en fraction du champ de recherche. */
