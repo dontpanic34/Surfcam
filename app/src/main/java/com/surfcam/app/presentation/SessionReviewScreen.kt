@@ -119,6 +119,7 @@ fun SessionReviewScreen(
     onBack: () -> Unit,
 ) {
     val context = LocalContext.current
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
     val scope = rememberCoroutineScope()
     val library = remember { VideoLibrary(context) }
     val index = remember { SessionIndexStore(context) }
@@ -284,6 +285,12 @@ fun SessionReviewScreen(
                         color = SurfColors.Muted, fontSize = 12.sp,
                     )
                 }
+                // Copie le tri de la session (heures de chaque vague, gardée / rejetée / ajoutée, surfeur) pour le coller
+                // dans une conversation et régler la détection.
+                TextButton(enabled = data != null, onClick = {
+                    clipboard.setText(androidx.compose.ui.text.AnnotatedString(reviewSummary(title, firstPart, sessionStartMs, waves, surfers)))
+                    message = "Bilan copié : colle-le dans la conversation."
+                }) { Text("Copier\nle bilan", color = SurfColors.Aqua, fontSize = 12.sp, lineHeight = 14.sp) }
             }
 
             // Vidéo.
@@ -719,6 +726,26 @@ private fun SmallAction(text: String, selected: Boolean = false, onClick: () -> 
         modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(if (selected) SurfColors.Aqua else SurfColors.Card)
             .clickable(onClick = onClick).padding(horizontal = 10.dp, vertical = 7.dp),
     )
+}
+
+/** Texte du tri d'une session : une ligne par vague, dans l'ordre, avec heures exactes et position dans la session. */
+private fun reviewSummary(title: String, key: String, sessionStartMs: Long, waves: List<ReviewWave>, surfers: Map<String, String?>): String {
+    val f = java.text.SimpleDateFormat("HH:mm:ss.S", java.util.Locale.FRANCE)
+    val day = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.FRANCE).format(java.util.Date(sessionStartMs))
+    val k = waves.count { it.entry.kind == IndexEntry.Kind.KEPT }
+    val r = waves.count { it.entry.kind == IndexEntry.Kind.REJECTED }
+    val a = waves.count { it.entry.kind == IndexEntry.Kind.ADDED }
+    return buildString {
+        appendLine("SurfCam bilan · $day · $title · $key")
+        appendLine("$k gardées · $r rejetées · $a ajoutées")
+        appendLine("n;tri;début;fin;durée_s;début_ms;fin_ms;surfeur;clip")
+        waves.forEachIndexed { i, w ->
+            val e = w.entry
+            val tri = when (e.kind) { IndexEntry.Kind.KEPT -> "GARDÉE"; IndexEntry.Kind.REJECTED -> "REJETÉE"; IndexEntry.Kind.ADDED -> "AJOUTÉE" }
+            appendLine(listOf(i + 1, tri, f.format(java.util.Date(sessionStartMs + e.startMs)), f.format(java.util.Date(sessionStartMs + e.endMs)),
+                "%.1f".format(java.util.Locale.US, (e.endMs - e.startMs) / 1000.0), e.startMs, e.endMs, surfers[e.name] ?: "", e.name).joinToString(";"))
+        }
+    }
 }
 
 private fun clockOf(ms: Long): String = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.FRANCE).format(java.util.Date(ms))
