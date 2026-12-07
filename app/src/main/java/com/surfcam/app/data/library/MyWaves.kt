@@ -48,22 +48,38 @@ class MyWaves(context: Context) {
     // la surfe. Une vague a au plus un surfeur.
     // ------------------------------------------------------------------------------------------
 
-    /** Les prénoms, dans l'ordre où ils ont été ajoutés. */
-    fun names(): List<String> = (prefs.getString("noms", null) ?: "").split('\n').filter { it.isNotBlank() }
+    /** Les prénoms, dans l'ordre où ils ont été ajoutés, avec une majuscule. */
+    fun names(): List<String> {
+        migrateCapitals()
+        return rawNames().also { SurferPalette.order = it }
+    }
+
+    private fun rawNames(): List<String> = (prefs.getString("noms", null) ?: "").split('\n').filter { it.isNotBlank() }
 
     fun addName(name: String): Boolean {
-        val n = name.trim()
+        val n = capitalized(name)
         if (n.isEmpty() || names().any { it.equals(n, ignoreCase = true) }) return false
         prefs.edit().putString("noms", (names() + n).joinToString("\n")).apply()
+        SurferPalette.order = rawNames()
         return true
     }
 
-    fun surferOf(clipName: String): String? = prefs.getString("qui_" + key(clipName), null)
+    fun surferOf(clipName: String): String? = prefs.getString("qui_" + key(clipName), null)?.let { capitalized(it) }
 
     fun setSurfer(clipName: String, name: String?) {
         val e = prefs.edit()
-        if (name == null) e.remove("qui_" + key(clipName)) else e.putString("qui_" + key(clipName), name)
+        if (name == null) e.remove("qui_" + key(clipName)) else e.putString("qui_" + key(clipName), capitalized(name))
         e.apply()
+    }
+
+    /** Une fois : les prénoms saisis en minuscules avant l'ajout de la majuscule automatique (« dorian » → « Dorian »). */
+    private fun migrateCapitals() {
+        if (prefs.getBoolean("majuscules_ok", false)) return
+        val e = prefs.edit()
+        e.putString("noms", rawNames().map { capitalized(it) }.distinctBy { it.lowercase() }.joinToString("\n"))
+        prefs.all.forEach { (k, v) -> if (k.startsWith("qui_") && v is String) e.putString(k, capitalized(v)) }
+        e.putBoolean("majuscules_ok", true)
+        e.commit()
     }
 
     /** Toutes les vagues qui ont un surfeur : nom du clip (sans .mp4) → prénom. */
@@ -106,6 +122,10 @@ class MyWaves(context: Context) {
     companion object {
         private const val BINS = 5
 
+        /** « dorian » → « Dorian », « jean-paul » → « Jean-Paul ». */
+        fun capitalized(name: String): String =
+            name.trim().split('-').joinToString("-") { part -> part.trim().replaceFirstChar { it.titlecase(java.util.Locale.FRANCE) } }
+
         /** Ressemblance de deux signatures, de 0 (rien de commun) à 1 (mêmes couleurs dans les mêmes proportions). */
         fun resemblance(a: FloatArray, b: FloatArray): Float {
             var s = 0f
@@ -114,4 +134,9 @@ class MyWaves(context: Context) {
         }
     }
 
+}
+
+/** Ordre des prénoms (celui de leur ajout) : chaque surfeur garde sa couleur, toutes différentes tant qu'il y en a assez. */
+object SurferPalette {
+    @Volatile var order: List<String> = emptyList()
 }

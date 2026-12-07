@@ -7,6 +7,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -169,6 +171,20 @@ fun SessionReviewScreen(
         }
     }
 
+    // Au retour d'un film (ou d'un partage), la revue reprend là où on en était, liste comprise.
+    var restored by remember { mutableStateOf(false) }
+    LaunchedEffect(prefix) {
+        if (!restored && prefix.size >= 2) {
+            restored = true
+            ReviewMemory.position[indexKey]?.let { ms ->
+                var i = 0
+                while (i < prefix.size - 2 && ms >= prefix[i + 1]) i++
+                player.seekTo(i, ms - prefix[i]); positionMs = ms
+            }
+        }
+    }
+    LaunchedEffect(positionMs) { if (restored) ReviewMemory.position[indexKey] = positionMs }
+
     fun seek(ms: Long) {
         if (prefix.size < 2) return
         val t = ms.coerceIn(0, (totalMs - 1).coerceAtLeast(0))
@@ -293,6 +309,30 @@ fun SessionReviewScreen(
                 }) { Text("Copier\nle bilan", color = SurfColors.Aqua, fontSize = 12.sp, lineHeight = 14.sp) }
             }
 
+            // Films des surfeurs, toujours visibles en haut (plus besoin de descendre sous toutes les vagues).
+            val good = waves.filter { it.entry.kind != IndexEntry.Kind.REJECTED }
+            val bySurfer = good.groupBy { surfers[it.entry.name] }.filterKeys { it != null }.toList().sortedByDescending { it.second.size }
+            if (good.isNotEmpty()) {
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 10.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("Films", color = SurfColors.Muted, fontSize = 12.sp)
+                    bySurfer.forEach { (name, list) ->
+                        Text(
+                            "▶ ${name!!} · ${list.size}", color = Color.Black, fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                            modifier = Modifier.clip(RoundedCornerShape(14.dp)).background(surferColor(name))
+                                .clickable { player.pause(); onMontage("Film de $name", list.map { it.video }) }.padding(horizontal = 10.dp, vertical = 5.dp),
+                        )
+                    }
+                    Text(
+                        "▶ Toutes · ${good.size}", color = SurfColors.Foam, fontSize = 13.sp,
+                        modifier = Modifier.clip(RoundedCornerShape(14.dp)).border(1.dp, SurfColors.Line, RoundedCornerShape(14.dp))
+                            .clickable { player.pause(); onMontage(title, good.map { it.video }) }.padding(horizontal = 10.dp, vertical = 5.dp),
+                    )
+                }
+            }
+
             // Vidéo.
             Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(Color.Black)) {
                 AndroidView(modifier = Modifier.fillMaxSize(), factory = { ctx -> TextureView(ctx).also { player.setVideoTextureView(it) } })
@@ -306,7 +346,7 @@ fun SessionReviewScreen(
             }
 
             // Fil de lecture avec les vagues.
-            Timeline(totalMs, positionMs, waves, sessionStartMs, adding?.let { it.startMs to (if (it.endMs > it.startMs) it.endMs else positionMs) }, onSeek = { seek(it) }, modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp))
+            Timeline(totalMs, positionMs, waves, sessionStartMs, surfers, adding?.let { it.startMs to (if (it.endMs > it.startMs) it.endMs else positionMs) }, onSeek = { seek(it) }, modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp))
             Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text(clockOf(sessionStartMs + positionMs), color = SurfColors.Foam, fontSize = 13.sp)
                 Text("${durationText(positionMs)} / ${durationText(totalMs)}", color = SurfColors.Muted, fontSize = 13.sp)
@@ -416,25 +456,11 @@ fun SessionReviewScreen(
                         enabled = !busy,
                     )
                 }
-                item {
-                    val good = waves.filter { it.entry.kind != IndexEntry.Kind.REJECTED }
-                    val bySurfer = good.groupBy { myWaves.surferOf(it.video.name) }.filterKeys { it != null }
-                    Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Films", color = SurfColors.Foam, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                        if (bySurfer.isEmpty()) Text("Touche « Qui ? » sur une vague pour dire qui surfe : tu pourras faire le film de chaque surfeur.", color = SurfColors.Muted, fontSize = 12.sp)
-                        bySurfer.forEach { (name, list) ->
-                            OutlinedButton(onClick = { onMontage("Film de $name", list.map { it.video }) }, modifier = Modifier.fillMaxWidth()) {
-                                Box(Modifier.size(10.dp).clip(CircleShape).background(surferColor(name!!)))
-                                Spacer(Modifier.width(8.dp))
-                                Text("Film de $name (${list.size} vague${if (list.size > 1) "s" else ""})", color = SurfColors.Foam)
-                            }
-                        }
-                        if (good.isNotEmpty()) {
-                            OutlinedButton(onClick = { onMontage(title, good.map { it.video }) }, modifier = Modifier.fillMaxWidth()) {
-                                Text("Film de toutes les vagues (${good.size})", color = SurfColors.Foam)
-                            }
-                        }
-                    }
+                if (bySurfer.isEmpty()) item {
+                    Text(
+                        "Touche « Qui ? » sur une vague pour dire qui surfe : le film de chaque surfeur apparaîtra en haut.",
+                        color = SurfColors.Muted, fontSize = 12.sp, modifier = Modifier.padding(12.dp),
+                    )
                 }
             }
         }
@@ -497,6 +523,8 @@ private fun Timeline(
     positionMs: Long,
     waves: List<ReviewWave>,
     sessionStartMs: Long,
+    /** Prénom du surfeur de chaque vague (clé : nom du clip), pour la lettre et la couleur sur le fil. */
+    surfers: Map<String, String?>,
     /** Vague en cours de marquage (début, fin ou position actuelle), dessinée en bleu par-dessus. */
     pending: Pair<Long, Long>?,
     onSeek: (Long) -> Unit,
@@ -579,8 +607,9 @@ private fun Timeline(
                 val x0 = x(v.entry.startMs).coerceAtLeast(0f)
                 val x1 = x(v.entry.endMs).coerceAtMost(w).coerceAtLeast(x0 + 4f)
                 val r = androidx.compose.ui.geometry.CornerRadius(6f, 6f)
-                drawRoundRect(colorOf(v.entry.kind), topLeft = Offset(x0 + 1f, bandTop), size = Size(x1 - x0 - 2f, bandH), cornerRadius = r)
-                val label = "${i + 1}"
+                val who = surfers[v.entry.name]?.takeIf { v.entry.kind != IndexEntry.Kind.REJECTED }
+                drawRoundRect(who?.let { surferColor(it) } ?: colorOf(v.entry.kind), topLeft = Offset(x0 + 1f, bandTop), size = Size(x1 - x0 - 2f, bandH), cornerRadius = r)
+                val label = who?.let { surferLetter(it) } ?: "${i + 1}"
                 if (x1 - x0 > numberPaint.measureText(label) + 6f) {
                     drawContext.canvas.nativeCanvas.drawText(label, (x0 + x1) / 2, bandTop + bandH / 2 + numberPaint.textSize / 3, numberPaint)
                 }
@@ -612,7 +641,8 @@ private fun Timeline(
             waves.forEach { v ->
                 val x0 = w * v.entry.startMs / totalMs
                 val x1 = (w * v.entry.endMs / totalMs).coerceAtLeast(x0 + 2f)
-                drawRect(colorOf(v.entry.kind).copy(alpha = 0.8f), topLeft = Offset(x0, h * 0.25f), size = Size(x1 - x0, h * 0.5f))
+                val who = surfers[v.entry.name]?.takeIf { v.entry.kind != IndexEntry.Kind.REJECTED }
+                drawRect((who?.let { surferColor(it) } ?: colorOf(v.entry.kind)).copy(alpha = 0.8f), topLeft = Offset(x0, h * 0.25f), size = Size(x1 - x0, h * 0.5f))
             }
             // Cadre de la partie zoomée.
             val f0 = w * from / totalMs
@@ -753,4 +783,9 @@ private fun clockOf(ms: Long): String = java.text.SimpleDateFormat("HH:mm:ss", j
 private fun durationText(ms: Long): String {
     val s = ms / 1000
     return if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s / 60 % 60, s % 60) else "%d:%02d".format(s / 60, s % 60)
+}
+
+/** Dernière position de lecture de chaque session revue (le temps que l'appli reste ouverte). */
+private object ReviewMemory {
+    val position = HashMap<String, Long>()
 }

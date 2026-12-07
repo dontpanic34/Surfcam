@@ -29,9 +29,14 @@ import com.surfcam.app.presentation.theme.SurfColors
 
 /** Une couleur stable par prénom, pour reconnaître d'un coup d'œil qui est sur chaque vague. */
 fun surferColor(name: String): Color {
-    val palette = listOf(0xFF46D39A, 0xFF6FB7FF, 0xFFFFC24D, 0xFFFF8A65, 0xFFC792EA, 0xFF4DD0E1, 0xFFF06292, 0xFFAED581)
-    return Color(palette[(name.lowercase().hashCode() and 0x7fffffff) % palette.size])
+    // Ni orange (vague rejetée) ni bleu clair (vague ajoutée) : ces couleurs-là sont prises sur le fil de la revue.
+    val palette = listOf(0xFFFFD54F, 0xFFC792EA, 0xFFF06292, 0xFF4DD0E1, 0xFFAED581, 0xFFFF5252, 0xFFE0E0E0, 0xFF9FA8DA, 0xFFFFAB91, 0xFF80CBC4)
+    val i = com.surfcam.app.data.library.SurferPalette.order.indexOfFirst { it.equals(name, ignoreCase = true) }
+    return Color(palette[if (i >= 0) i % palette.size else (name.lowercase().hashCode() and 0x7fffffff) % palette.size])
 }
+
+/** Initiale d'un surfeur sur le fil de lecture : « O » pour Othman, « D » pour Dorian… */
+fun surferLetter(name: String): String = name.trim().take(1).uppercase()
 
 /**
  * Rangée de prénoms de surfeurs, défilable, avec « + Ajouter » au bout. [selected] est entouré ; un toucher appelle [onSelect]

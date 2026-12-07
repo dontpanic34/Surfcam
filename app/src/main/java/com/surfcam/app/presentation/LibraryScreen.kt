@@ -75,6 +75,7 @@ import com.surfcam.app.service.OfflineAnalysis
 import com.surfcam.app.data.library.VideoLibrary
 import com.surfcam.app.data.reframe.PathStore
 import com.surfcam.app.domain.library.MediaInfo
+import com.surfcam.app.data.library.MyWaves
 import com.surfcam.app.domain.library.SessionGroup
 import com.surfcam.app.domain.library.SessionGrouper
 import com.surfcam.app.domain.naming.VideoNaming
@@ -103,6 +104,12 @@ private class PlayRequest(
 
 /** Le montage ouvert : les vagues proposées (dans l'ordre du temps) et son identité pour retenir les choix. */
 private class MontageRequest(val id: String, val title: String, val keys: List<String>)
+
+/** Une session d'un jour : filmée en entier ([group] non nul) ou reconstituée à partir de vagues proches. */
+private class DaySession(val startMs: Long, val endMs: Long, val waves: List<LibraryVideo>, val group: SessionGroup?)
+
+/** Plus de 20 minutes sans vague : c'est une autre session, le même jour. */
+private const val SESSION_GAP_MS = 20 * 60_000L
 
 private fun dateOfMs(ms: Long): LocalDate = Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()).toLocalDate()
 
@@ -161,6 +168,10 @@ fun LibraryScreen(library: VideoLibrary, learning: LearningRepository, sessionRu
     var montage by remember { mutableStateOf<MontageRequest?>(null) }
     // Session ouverte en revue (heure de début), voir SessionReviewScreen.
     var review by remember { mutableStateOf<Long?>(null) }
+    // Accueil en calendrier ; l'ancienne liste (recherche, filtres, sélection) reste accessible par « Liste détaillée ».
+    var oldList by remember { mutableStateOf(false) }
+    var selectedDay by remember { mutableStateOf<LocalDate?>(null) }
+    var shownMonth by remember { mutableStateOf<java.time.YearMonth?>(null) }
     val paths = remember { PathStore(context) }
     val statsStore = remember { SessionStatsStore(context) }
     var sessionStats by remember { mutableStateOf<List<SessionStats>>(emptyList()) }
@@ -398,6 +409,186 @@ fun LibraryScreen(library: VideoLibrary, learning: LearningRepository, sessionRu
         )
     }
 
+    // ---------------------------------------------------------------------------------------------------------------------
+    // Accueil en calendrier : les jours filmés, les sessions du jour choisi, et les surfeurs.
+    // ---------------------------------------------------------------------------------------------------------------------
+    val myWaves = remember { MyWaves(context) }
+    val surferNames = remember(videos) { myWaves.names() }
+    val surferOfClip = remember(videos) { myWaves.allSurfers().mapValues { MyWaves.capitalized(it.value) } }
+    fun surferOfVideo(v: LibraryVideo): String? = surferOfClip[v.name.removeSuffix(".mp4")]
+
+    /** Les sessions d'un jour : celles filmées en entier, et les vagues seules regroupées (plus de 20 min d'écart = autre session). */
+    fun sessionsOf(day: LocalDate): List<DaySession> {
+        val recorded = grouping.sessions.filter { dateOfMs(it.startMs) == day }
+            .map { g -> DaySession(g.startMs, g.endMs, g.waves.mapNotNull { byKey[it.key] }, g) }
+        val loose = grouping.looseWaves.filter { it.kind == MediaInfo.Kind.WAVE && dateOfMs(it.startMs) == day }.sortedBy { it.startMs }
+        val inferred = mutableListOf<MutableList<MediaInfo>>()
+        for (w in loose) {
+            val last = inferred.lastOrNull()?.last()
+            if (last == null || w.startMs - last.endMs > SESSION_GAP_MS) inferred += mutableListOf(w) else inferred.last() += w
+        }
+        return (recorded + inferred.map { g -> DaySession(g.first().startMs, g.last().endMs, g.mapNotNull { byKey[it.key] }, null) })
+            .sortedBy { it.startMs }
+    }
+
+    val wavesPerDay: Map<LocalDate, Int> = remember(videos) {
+        val m = HashMap<LocalDate, Int>()
+        grouping.sessions.forEach { g -> m.merge(dateOfMs(g.startMs), g.waves.size, Int::plus) }
+        grouping.looseWaves.filter { it.kind == MediaInfo.Kind.WAVE }.forEach { w -> m.merge(dateOfMs(w.startMs), 1, Int::plus) }
+        m
+    }
+
+    @Composable
+    fun SurferChip(name: String, count: Int, onClick: () -> Unit) {
+        Text(
+            "▶ $name · $count", color = Color.Black, fontSize = 13.sp, fontWeight = FontWeight.Bold,
+            modifier = Modifier.clip(RoundedCornerShape(14.dp)).background(surferColor(name)).clickable(onClick = onClick)
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+        )
+    }
+
+    @Composable
+    fun DaySessionCard(s: DaySession) {
+        val g = s.group
+        Column(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surfaceVariant).padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("${clock(s.startMs)} → ${clock(s.endMs)}", color = SurfColors.Foam, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                Text(
+                    if (g != null && (g.parts.isNotEmpty() || g.film != null)) "session filmée" else "vagues seules",
+                    color = SurfColors.Muted, fontSize = 12.sp,
+                )
+            }
+            Text("${s.waves.size} vague${if (s.waves.size > 1) "s" else ""}", color = SurfColors.Muted, fontSize = 13.sp)
+            val bySurfer = s.waves.groupBy { surferOfVideo(it) }.filterKeys { it != null }.toList().sortedByDescending { it.second.size }
+            if (s.waves.isNotEmpty()) {
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    bySurfer.forEach { (name, list) ->
+                        SurferChip(name!!, list.size) {
+                            montage = MontageRequest("jour-${s.startMs}-$name", "Film de $name · ${clock(s.startMs)}", list.sortedBy { startOf(it) }.map { it.key })
+                        }
+                    }
+                    Text(
+                        "▶ Toutes · ${s.waves.size}", color = SurfColors.Foam, fontSize = 13.sp,
+                        modifier = Modifier.clip(RoundedCornerShape(14.dp)).border(1.dp, Color(0xFF2D4252), RoundedCornerShape(14.dp))
+                            .clickable { montage = MontageRequest("jour-${s.startMs}", "Session ${clock(s.startMs)} → ${clock(s.endMs)}", s.waves.sortedBy { startOf(it) }.map { it.key }) }
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                    )
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (g != null && (g.parts.isNotEmpty() || g.film != null)) {
+                    Button(onClick = { review = g.startMs }) { Text("Revoir la session") }
+                    if (g.parts.size > 1 && assembling[g.startMs] == null) {
+                        OutlinedButton(enabled = !sessionRunning, onClick = { confirmMerge = g }) { Text("Recoller en 1 fichier", fontSize = 13.sp) }
+                    }
+                } else if (s.waves.isNotEmpty()) {
+                    Button(onClick = { request = PlayRequest(s.waves.sortedBy { startOf(it) }.map { it.key }, s.waves.minBy { startOf(it) }.key, autoAdvance = true) }) {
+                        Text("Voir les vagues")
+                    }
+                }
+            }
+            g?.let { assembling[it.startMs] }?.let { p ->
+                Text("Recollage : ${(p * 100).toInt()} % (garde l'écran allumé)", color = SurfColors.Muted, fontSize = 12.sp)
+            }
+        }
+    }
+
+    @Composable
+    fun CalendarHome() {
+        val days = wavesPerDay.keys + grouping.sessions.map { dateOfMs(it.startMs) }
+        val latest = days.maxOrNull() ?: LocalDate.now()
+        val day = selectedDay ?: latest
+        val month = shownMonth ?: java.time.YearMonth.from(day)
+        LazyColumn(
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 48.dp),
+        ) {
+            // Mes surfeurs : le film de chacun, tous jours confondus.
+            item(key = "surfeurs") {
+                val counts = surferNames.associateWith { n -> playable.filter { surferOfVideo(it).equals(n, ignoreCase = true) } }
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("MES SURFEURS", color = SurfColors.Muted, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    if (surferNames.isEmpty()) {
+                        Text("Dans « Revoir la session », touche « Qui ? » sur une vague pour dire qui surfe.", color = SurfColors.Muted, fontSize = 12.sp)
+                    }
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        counts.forEach { (name, list) ->
+                            SurferChip(name, list.size) {
+                                if (list.isNotEmpty()) montage = MontageRequest("surfeur-$name", "Film de $name", list.sortedBy { startOf(it) }.map { it.key })
+                            }
+                        }
+                    }
+                }
+            }
+            // Le mois.
+            item(key = "mois") {
+                Column(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surfaceVariant).padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(onClick = { shownMonth = month.minusMonths(1) }) { Text("‹", fontSize = 22.sp) }
+                        Text(
+                            month.month.getDisplayName(TextStyle.FULL, Locale.FRANCE).replaceFirstChar { it.titlecase(Locale.FRANCE) } + " ${month.year}",
+                            color = SurfColors.Foam, fontSize = 17.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f),
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                        )
+                        TextButton(onClick = { shownMonth = month.plusMonths(1) }) { Text("›", fontSize = 22.sp) }
+                    }
+                    Row(Modifier.fillMaxWidth()) {
+                        listOf("L", "M", "M", "J", "V", "S", "D").forEach {
+                            Text(it, color = SurfColors.Muted, fontSize = 12.sp, modifier = Modifier.weight(1f), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                        }
+                    }
+                    val first = month.atDay(1)
+                    val lead = first.dayOfWeek.value - 1
+                    val cells = lead + month.lengthOfMonth()
+                    for (week in 0 until (cells + 6) / 7) {
+                        Row(Modifier.fillMaxWidth()) {
+                            for (d in 0 until 7) {
+                                val n = week * 7 + d - lead + 1
+                                Box(Modifier.weight(1f).aspectRatio(1f).padding(2.dp), contentAlignment = Alignment.Center) {
+                                    if (n in 1..month.lengthOfMonth()) {
+                                        val date = month.atDay(n)
+                                        val filmed = date in days
+                                        val isSel = date == day
+                                        Column(
+                                            Modifier.fillMaxSize().clip(CircleShape)
+                                                .background(if (filmed) SurfColors.Aqua.copy(alpha = if (isSel) 1f else 0.25f) else Color.Transparent)
+                                                .border(if (date == LocalDate.now()) 1.dp else 0.dp, if (date == LocalDate.now()) SurfColors.Foam else Color.Transparent, CircleShape)
+                                                .clickable(enabled = filmed) { selectedDay = date },
+                                            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
+                                        ) {
+                                            Text("$n", color = if (isSel && filmed) SurfColors.OnAqua else if (filmed) SurfColors.Foam else SurfColors.Muted,
+                                                fontSize = 14.sp, fontWeight = if (filmed) FontWeight.Bold else FontWeight.Normal)
+                                            wavesPerDay[date]?.takeIf { it > 0 }?.let {
+                                                Text("$it", color = if (isSel) SurfColors.OnAqua else SurfColors.Aqua, fontSize = 9.sp, lineHeight = 9.sp)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            // Les sessions du jour choisi.
+            item(key = "jour") {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(dayLabel(day).uppercase(Locale.FRANCE), color = SurfColors.Muted, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                    TextButton(onClick = { oldList = true; dayFilter = day; tab = "all" }) { Text("Liste détaillée", fontSize = 12.sp) }
+                }
+            }
+            val list = sessionsOf(day)
+            if (list.isEmpty()) item(key = "rien") { Text("Rien de filmé ce jour-là.", color = SurfColors.Muted) }
+            items(list, key = { "s-${it.startMs}" }) { s -> DaySessionCard(s) }
+        }
+    }
+
     fun toggleChosen(key: String) {
         if (key in chosen) chosen.remove(key) else chosen.add(key)
     }
@@ -420,7 +611,10 @@ fun LibraryScreen(library: VideoLibrary, learning: LearningRepository, sessionRu
                             }
                         }
                         Column(Modifier.weight(1f)) {
-                            Text("Mes vidéos", color = SurfColors.Foam, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold)
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text("Mes vidéos", color = SurfColors.Foam, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.weight(1f))
+                                FilterPill(if (oldList) "Calendrier" else "Liste", false) { oldList = !oldList; if (!oldList) { selecting = false; chosen.clear() } }
+                            }
                             val shown = shownWaves.size + shownSessions.size + shownMontages.size
                             Text(
                                 if (shown == videos.size) "${videos.count { !it.pending }} vidéos" else "$shown sur ${videos.size}",
@@ -428,6 +622,7 @@ fun LibraryScreen(library: VideoLibrary, learning: LearningRepository, sessionRu
                             )
                         }
                     }
+                    if (oldList) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         androidx.compose.material3.OutlinedTextField(
                             value = query,
@@ -461,6 +656,7 @@ fun LibraryScreen(library: VideoLibrary, learning: LearningRepository, sessionRu
                             }
                             FilterPill("★ Favoris", favOnly, highlight = true) { favOnly = !favOnly }
                         }
+                    }
                     }
 
                     message?.let { Banner(it) }
@@ -521,7 +717,7 @@ fun LibraryScreen(library: VideoLibrary, learning: LearningRepository, sessionRu
                         )
                     }
 
-                    LazyColumn(
+                    if (!oldList) CalendarHome() else LazyColumn(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 96.dp),
