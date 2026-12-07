@@ -151,7 +151,10 @@ fun LibraryScreen(library: VideoLibrary, learning: LearningRepository, sessionRu
     // Progression des copies et des assemblages en cours (0 à 1).
     val copying = remember { mutableStateMapOf<String, Float>() }
     val assembling = remember { mutableStateMapOf<Long, Float>() }
-    val assemblers = remember { mutableMapOf<Long, SessionAssembler>() }
+    val assemblers = remember { mutableMapOf<Long, com.surfcam.app.data.library.SessionMerger>() }
+    var confirmMerge by remember { mutableStateOf<SessionGroup?>(null) }
+    var pendingMerges by remember { mutableStateOf(emptyList<com.surfcam.app.data.library.SessionMerger.Pending>()) }
+    LaunchedEffect(Unit) { pendingMerges = withContext(Dispatchers.IO) { com.surfcam.app.data.library.SessionMerger(context).pending() } }
     var message by remember { mutableStateOf<String?>(null) }
     var feedback by remember { mutableStateOf<Map<String, FeedbackRecord>>(emptyMap()) }
     var request by remember { mutableStateOf<PlayRequest?>(null) }
@@ -207,6 +210,23 @@ fun LibraryScreen(library: VideoLibrary, learning: LearningRepository, sessionRu
         videos = videos.filter { it.key !in keys }
     }
 
+    /** Recolle une session (ou reprend un recollage interrompu), en supprimant chaque morceau dès qu'il est recollé. */
+    fun runMerge(key: Long, parts: List<LibraryVideo>, resume: com.surfcam.app.data.library.SessionMerger.Pending?) {
+        val merger = com.surfcam.app.data.library.SessionMerger(context)
+        assemblers[key] = merger
+        assembling[key] = 0f
+        message = null
+        scope.launch {
+            val result = withContext(Dispatchers.IO) { merger.merge(parts, resume) { done, total -> assembling[key] = done.toFloat() / total } }
+            assembling.remove(key)
+            assemblers.remove(key)
+            videos = withContext(Dispatchers.IO) { library.list() }
+            pendingMerges = withContext(Dispatchers.IO) { com.surfcam.app.data.library.SessionMerger(context).pending() }
+            message = result.error ?: ("Session recollée en un seul fichier : ${result.filmName}." +
+                if (result.notDeleted > 0) " ${result.notDeleted} morceau(x) n'ont pas pu être supprimés : supprime-les depuis la session." else " Les morceaux ont été supprimés au fur et à mesure.")
+        }
+    }
+
     val byKey = videos.associateBy { it.key }
     val playable = videos.filter { !it.pending }
     val grouping = SessionGrouper.group(playable.map(::infoOf))
@@ -252,11 +272,14 @@ fun LibraryScreen(library: VideoLibrary, learning: LearningRepository, sessionRu
 
     val reviewGroup = review?.let { r -> grouping.sessions.firstOrNull { it.startMs == r } }
     if (reviewGroup != null) {
-        val parts = reviewGroup.parts.sortedBy { it.partNumber }.mapNotNull { byKey[it.key] }
+        val pieces = reviewGroup.parts.sortedBy { it.partNumber }.mapNotNull { byKey[it.key] }
+        val film = reviewGroup.film?.let { byKey[it.key] }
+        val parts = pieces.ifEmpty { listOfNotNull(film) }
         if (parts.isNotEmpty()) {
             SessionReviewScreen(
                 title = "Session ${clock(reviewGroup.startMs)} → ${clock(reviewGroup.endMs)}",
                 parts = parts,
+                indexKey = if (pieces.isNotEmpty()) pieces.first().name.removeSuffix(".mp4") else film!!.name.removeSuffix(".mp4") + " - partie 01",
                 sessionStartMs = reviewGroup.startMs,
                 fallback = { _, rejected ->
                     // Session sans index ni rapport : positions d'après les noms (à la minute près).
@@ -349,7 +372,7 @@ fun LibraryScreen(library: VideoLibrary, learning: LearningRepository, sessionRu
             },
             onPlayWave = { w -> request = PlayRequest(waveVideos.map { it.key }, w.key) },
             onPlay = {
-                if (partVideos.isNotEmpty()) {
+                if (partVideos.isNotEmpty() || filmVideo?.let { VideoNaming.parse(it.name)?.isFilm } == true) {
                     review = group.startMs
                     return@SessionCard
                 }
@@ -360,22 +383,7 @@ fun LibraryScreen(library: VideoLibrary, learning: LearningRepository, sessionRu
                     PlayRequest(partVideos.map { it.key }, partVideos.first().key, autoAdvance = true)
                 }
             },
-            onAssemble = {
-                val start = group.startMs
-                val assembler = SessionAssembler(context)
-                assemblers[start] = assembler
-                assembling[start] = 0f
-                message = null
-                scope.launch {
-                    val error = withContext(Dispatchers.IO) {
-                        assembler.assemble(partVideos, VideoNaming.filmName(start) + ".mp4") { assembling[start] = it }
-                    }
-                    assembling.remove(start)
-                    assemblers.remove(start)
-                    videos = withContext(Dispatchers.IO) { library.list() }
-                    message = error ?: "Film assemblé : ${clock(group.startMs)} → ${clock(group.endMs)}. Tu peux supprimer les morceaux pour libérer la place."
-                }
-            },
+            onAssemble = { confirmMerge = group },
             onCancelAssemble = { assemblers[group.startMs]?.cancelled = true },
             canFindWaves = !OfflineAnalysis.running && !sessionRunning,
             onFindWaves = { confirmFind = group },
@@ -456,6 +464,18 @@ fun LibraryScreen(library: VideoLibrary, learning: LearningRepository, sessionRu
                     }
 
                     message?.let { Banner(it) }
+                    pendingMerges.filter { p -> assemblers.isEmpty() }.forEach { p ->
+                        Column(
+                            Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceVariant).padding(12.dp),
+                        ) {
+                            Text("Le recollage de « ${p.filmBase} » s'est arrêté avant la fin (${p.done.size}/${p.planned.size} morceaux). Rien n'est perdu.", fontSize = 13.sp)
+                            TextButton(enabled = !sessionRunning, onClick = {
+                                val names = p.planned.toSet()
+                                runMerge(-1L, videos.filter { it.name.removeSuffix(".mp4") in names }, p)
+                            }) { Text("Reprendre") }
+                        }
+                    }
+                    assembling[-1L]?.let { Text("Recollage : ${(it * 100).toInt()} %", color = SurfColors.Muted, fontSize = 12.sp) }
                     analysis?.takeIf { !it.done }?.let { job ->
                         Column(
                             Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceVariant).padding(12.dp),
@@ -609,6 +629,25 @@ fun LibraryScreen(library: VideoLibrary, learning: LearningRepository, sessionRu
                         }
                     }
                 }
+            }
+
+            confirmMerge?.let { group ->
+                val partVideos = group.parts.sortedBy { it.partNumber }.mapNotNull { byKey[it.key] }
+                AlertDialog(
+                    onDismissRequest = { confirmMerge = null },
+                    title = { Text("Recoller en un seul fichier ?") },
+                    text = {
+                        Text(
+                            "Les ${partVideos.size} morceaux de 2 minutes deviennent un seul film, sans place en plus : chaque morceau est supprimé dès " +
+                                "qu'il est recollé. Rien n'est réencodé. Si le téléphone s'éteint en cours, le recollage reprend où il s'est arrêté. " +
+                                "Garde l'écran allumé (quelques minutes).",
+                        )
+                    },
+                    confirmButton = {
+                        TextButton(enabled = !sessionRunning, onClick = { confirmMerge = null; runMerge(group.startMs, partVideos, null) }) { Text("Recoller") }
+                    },
+                    dismissButton = { TextButton(onClick = { confirmMerge = null }) { Text("Annuler") } },
+                )
             }
 
             confirmFind?.let { group ->
@@ -884,7 +923,7 @@ private fun SessionCard(
         if (progress != null) {
             LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth(), color = SurfColors.Aqua)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Assemblage : ${(progress * 100).toInt()} % (garde l'écran allumé)", color = SurfColors.Muted, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                Text("Recollage : ${(progress * 100).toInt()} % (garde l'écran allumé)", color = SurfColors.Muted, fontSize = 12.sp, modifier = Modifier.weight(1f))
                 TextButton(onClick = onCancelAssemble) { Text("Annuler") }
             }
         } else {
@@ -895,7 +934,9 @@ private fun SessionCard(
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Button(onClick = onPlay, enabled = cover != null) { Text(if (parts.isNotEmpty()) "Revoir la session" else "Lire") }
-                // Plus d'« Assembler » : la revue lit la session d'un seul tenant, et l'export la recolle en un seul fichier.
+                if (film == null && parts.size >= 2) {
+                    OutlinedButton(onClick = onAssemble) { Text("Recoller en un seul fichier", fontSize = 13.sp) }
+                }
                 if (cover != null) {
                     OutlinedButton(onClick = onFindWaves, enabled = canFindWaves) { Text("Retrouver les vagues", fontSize = 13.sp) }
                 }

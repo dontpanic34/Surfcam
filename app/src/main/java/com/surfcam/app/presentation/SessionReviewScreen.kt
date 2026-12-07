@@ -108,6 +108,8 @@ private fun colorOf(kind: IndexEntry.Kind) = when (kind) {
 fun SessionReviewScreen(
     title: String,
     parts: List<LibraryVideo>,
+    /** Nom de la partie 01 de la session (clé de son index), même quand la session a été recollée en un seul film. */
+    indexKey: String = parts.first().name.removeSuffix(".mp4"),
     sessionStartMs: Long,
     fallback: (all: List<LibraryVideo>, rejected: List<LibraryVideo>) -> List<IndexEntry>,
     onMontage: (title: String, waves: List<LibraryVideo>) -> Unit,
@@ -118,7 +120,7 @@ fun SessionReviewScreen(
     val library = remember { VideoLibrary(context) }
     val index = remember { SessionIndexStore(context) }
     val myWaves = remember { MyWaves(context) }
-    val firstPart = parts.first().name.removeSuffix(".mp4")
+    val firstPart = indexKey
     BackHandler(onBack = onBack)
 
     var reload by remember { mutableIntStateOf(0) }

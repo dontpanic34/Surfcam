@@ -40,7 +40,8 @@ class VideoLibrary(context: Context) {
     private val resolver = appContext.contentResolver
     private val storage = StorageTarget(appContext)
 
-    fun list(): List<LibraryVideo> = listAll().filter { !VideoNaming.isReject(it.name) }
+    // Un film en cours de recollage (SessionMerger) reste caché jusqu'à la fin.
+    fun list(): List<LibraryVideo> = listAll().filter { !VideoNaming.isReject(it.name) && !it.name.contains(SessionMerger.IN_PROGRESS) }
 
     /** Les clips que l'appli a rejetés (fausses alertes) mais gardés à part, du plus récent au plus ancien. */
     fun listRejected(): List<LibraryVideo> = listAll().filter { VideoNaming.isReject(it.name) }
