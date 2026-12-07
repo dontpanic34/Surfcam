@@ -50,6 +50,7 @@ class MainActivity : ComponentActivity() {
             var showGimbal by rememberSaveable { mutableStateOf(false) }
             var showRejects by rememberSaveable { mutableStateOf(false) }
             var showMine by rememberSaveable { mutableStateOf(false) }
+            var adjustClip by rememberSaveable { mutableStateOf<String?>(null) }
             val library = remember { VideoLibrary(applicationContext) }
             BackHandler(enabled = showLibrary) { showLibrary = false }
             val enginePhase by engine.state.collectAsStateWithLifecycle()
@@ -86,7 +87,11 @@ class MainActivity : ComponentActivity() {
                 return@setContent
             }
             if (showMine) {
-                MyWavesScreen(library = library, learning = engine.learning, onBack = { showMine = false })
+                MyWavesScreen(library = library, learning = engine.learning, onBack = { showMine = false }, onAdjust = { v ->
+                    adjustClip = v.key
+                    showMine = false
+                    showLibrary = true
+                })
                 return@setContent
             }
             if (showRejects) {
@@ -99,7 +104,14 @@ class MainActivity : ComponentActivity() {
                     library = library,
                     learning = engine.learning,
                     sessionRunning = phase.phase == Phase.RUNNING || phase.phase == Phase.STARTING,
-                    onBack = { showLibrary = false },
+                    onBack = { showLibrary = false; adjustClip = null },
+                    adjustClip = adjustClip,
+                    onAdjustClosed = {
+                        // Retour à « Trier les vagues » après avoir ajusté une vague ouverte depuis là.
+                        adjustClip = null
+                        showLibrary = false
+                        showMine = true
+                    },
                 )
                 return@setContent
             }

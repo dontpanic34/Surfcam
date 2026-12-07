@@ -139,6 +139,33 @@ private fun infoOf(video: LibraryVideo): MediaInfo {
     return MediaInfo(video.key, startOf(video), video.durationMs, kind, parsed?.number ?: 1)
 }
 
+/** Session filmée (morceaux ou film) dont cette vague est un chapitre, parmi toutes les vidéos. */
+internal fun filmedSessionIn(all: List<LibraryVideo>, v: LibraryVideo): SessionGroup? =
+    SessionGrouper.group(all.filter { !it.pending }.map(::infoOf)).sessions
+        .firstOrNull { g -> (g.parts.isNotEmpty() || g.film != null) && g.waves.any { it.key == v.key } }
+
+/**
+ * « Pas une vague » : range le clip dans les vagues rejetées (rien n'est supprimé), met à jour l'index de sa session et
+ * note la correction. À appeler hors du fil principal. Rend le nouveau nom, ou null si le rangement a échoué.
+ */
+internal fun markNotWave(context: android.content.Context, library: VideoLibrary, v: LibraryVideo): String? {
+    val all = library.list()
+    val g = filmedSessionIn(all, v)
+    val newName = library.demoteToReject(v) ?: return null
+    val old = v.name.removeSuffix(".mp4")
+    com.surfcam.app.data.library.MyWaves(context).rename(old, newName)
+    val store = com.surfcam.app.data.library.SessionIndexStore(context)
+    if (g != null) {
+        val byKey = all.associateBy { it.key }
+        val first = g.parts.minByOrNull { it.partNumber }?.let { byKey[it.key] }
+        val key = first?.name?.removeSuffix(".mp4") ?: (g.film?.let { byKey[it.key] }?.name?.removeSuffix(".mp4") + " - partie 01")
+        store.update(key, old, newName, com.surfcam.app.domain.library.IndexEntry.Kind.REJECTED)
+    }
+    val day = java.text.SimpleDateFormat("yyyy-MM-dd", Locale.FRANCE).format(java.util.Date(startOf(v)))
+    store.logCorrection(day, "lecteur · PAS UNE VAGUE · $old → $newName")
+    return newName
+}
+
 private fun dayLabel(date: LocalDate): String {
     val today = LocalDate.now()
     val month = date.month.getDisplayName(TextStyle.FULL, Locale.FRANCE)
@@ -155,7 +182,14 @@ private fun dayLabel(date: LocalDate): String {
  * pas partie sont listées seules.
  */
 @Composable
-fun LibraryScreen(library: VideoLibrary, learning: LearningRepository, sessionRunning: Boolean, onBack: () -> Unit) {
+fun LibraryScreen(
+    library: VideoLibrary,
+    learning: LearningRepository,
+    sessionRunning: Boolean,
+    onBack: () -> Unit,
+    adjustClip: String? = null,
+    onAdjustClosed: () -> Unit = {},
+) {
     var videos by remember { mutableStateOf<List<LibraryVideo>>(emptyList()) }
     var loaded by remember { mutableStateOf(false) }
     var toDelete by remember { mutableStateOf<List<LibraryVideo>?>(null) }
@@ -262,6 +296,20 @@ fun LibraryScreen(library: VideoLibrary, learning: LearningRepository, sessionRu
         return first?.name?.removeSuffix(".mp4") ?: (g.film?.let { byKey[it.key] }?.name?.removeSuffix(".mp4") + " - partie 01")
     }
 
+    // Ouverture directe en ajustement d'une vague (depuis « Trier les vagues ») : on retourne là-bas en quittant la revue.
+    var adjustFromOutside by remember { mutableStateOf(false) }
+    var adjustHandled by remember { mutableStateOf(false) }
+    if (adjustClip != null && !adjustHandled && loaded) {
+        adjustHandled = true
+        val v = byKey[adjustClip]
+        val g = v?.let { filmedSessionOf(it) }
+        if (v != null && g != null) {
+            reviewEdit = v.name.removeSuffix(".mp4")
+            review = g.startMs
+            adjustFromOutside = true
+        } else onAdjustClosed()
+    }
+
     val current = request
     if (current != null) {
         val list = current.keys.mapNotNull { byKey[it] }
@@ -296,18 +344,9 @@ fun LibraryScreen(library: VideoLibrary, learning: LearningRepository, sessionRu
                     val at = list.indexOfFirst { it.key == v.key }
                     val neighbour = list.getOrNull(at + 1) ?: list.getOrNull(at - 1)
                     scope.launch {
-                        val newName = withContext(Dispatchers.IO) { library.demoteToReject(v) }
+                        val newName = withContext(Dispatchers.IO) { markNotWave(context, library, v) }
                         if (newName == null) { message = "Impossible de ranger cette vague."; return@launch }
-                        withContext(Dispatchers.IO) {
-                            val old = v.name.removeSuffix(".mp4")
-                            com.surfcam.app.data.library.MyWaves(context).rename(old, newName)
-                            val g = filmedSessionOf(v)
-                            val store = com.surfcam.app.data.library.SessionIndexStore(context)
-                            if (g != null) store.update(indexKeyOf(g), old, newName, com.surfcam.app.domain.library.IndexEntry.Kind.REJECTED)
-                            val day = java.text.SimpleDateFormat("yyyy-MM-dd", Locale.FRANCE).format(java.util.Date(startOf(v)))
-                            store.logCorrection(day, "lecteur · PAS UNE VAGUE · $old → $newName")
-                            videos = library.list()
-                        }
+                        videos = withContext(Dispatchers.IO) { library.list() }
                         message = "Rangée dans « Vagues rejetées » (rien n'est supprimé)."
                         request = neighbour?.let { n -> PlayRequest(current.keys.filter { it != v.key }, n.key, current.autoAdvance, current.chapters) }
                     }
@@ -371,6 +410,7 @@ fun LibraryScreen(library: VideoLibrary, learning: LearningRepository, sessionRu
                 onBack = {
                     review = null
                     reviewEdit = null
+                    if (adjustFromOutside) { adjustFromOutside = false; onAdjustClosed(); return@SessionReviewScreen }
                     montage = montageAfterReview
                     montageAfterReview = null
                     scope.launch { videos = withContext(Dispatchers.IO) { library.list() } }

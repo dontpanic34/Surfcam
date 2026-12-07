@@ -32,6 +32,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -50,6 +51,7 @@ import com.surfcam.app.domain.naming.VideoNaming
 import com.surfcam.app.presentation.theme.SurfCamTheme
 import com.surfcam.app.presentation.theme.SurfColors
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
@@ -58,12 +60,26 @@ import kotlinx.coroutines.withContext
  * autres vagues se classent par ressemblance avec les siennes. Aucune vidéo n'est modifiée, déplacée ni supprimée.
  */
 @Composable
-fun MyWavesScreen(library: VideoLibrary, learning: com.surfcam.app.data.learning.LearningRepository, onBack: () -> Unit) {
+fun MyWavesScreen(
+    library: VideoLibrary,
+    learning: com.surfcam.app.data.learning.LearningRepository,
+    onBack: () -> Unit,
+    onAdjust: (LibraryVideo) -> Unit = {},
+) {
     val context = LocalContext.current
     val store = remember { MyWaves(context) }
     // Lecture d'une vague dans le lecteur de l'appli (liste affichée, vague touchée) ; null = grille.
     var playing by remember { mutableStateOf<Pair<List<LibraryVideo>, Int>?>(null) }
     var reload by remember { mutableStateOf(0) }
+    val scope = rememberCoroutineScope()
+    // Vagues qui sont des chapitres d'une session filmée (donc ajustables dans la revue).
+    val adjustable by produceState(emptySet<String>(), reload) {
+        value = withContext(Dispatchers.IO) {
+            val all = library.list()
+            all.filter { v -> VideoNaming.parse(v.name)?.let { !it.isSession && !it.isFilm && !it.isMontage } == true }
+                .filter { filmedSessionIn(all, it) != null }.map { it.key }.toSet()
+        }
+    }
     BackHandler { if (playing != null) playing = null else onBack() }
     val waves by produceState<List<LibraryVideo>?>(null, reload) {
         value = withContext(Dispatchers.IO) {
@@ -90,6 +106,25 @@ fun MyWavesScreen(library: VideoLibrary, learning: com.surfcam.app.data.learning
             onBack = {
                 playing = null
                 who = store.allSurfers()
+            },
+            canAdjust = { v -> v.key in adjustable },
+            onAdjust = { v ->
+                playing = null
+                onAdjust(v)
+            },
+            onNotWave = { v ->
+                val at = list.indexOfFirst { it.key == v.key }
+                scope.launch {
+                    val newName = withContext(Dispatchers.IO) { markNotWave(context, library, v) }
+                    if (newName == null) {
+                        android.widget.Toast.makeText(context, "Impossible de ranger cette vague.", android.widget.Toast.LENGTH_SHORT).show()
+                        return@launch
+                    }
+                    android.widget.Toast.makeText(context, "Rangée dans « Vagues rejetées » (rien n'est supprimé).", android.widget.Toast.LENGTH_SHORT).show()
+                    val rest = list.filter { it.key != v.key }
+                    playing = if (rest.isEmpty()) null else rest to at.coerceIn(0, rest.lastIndex)
+                    reload++
+                }
             },
         )
         return
@@ -194,7 +229,7 @@ private fun WaveCell(video: LibraryVideo, store: MyWaves, surfer: String?, resem
             if (surfer != null) Text(surfer, color = Color.Black, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.align(Alignment.TopStart).padding(6.dp).clip(RoundedCornerShape(50)).background(surferColor(surfer)).padding(horizontal = 8.dp, vertical = 2.dp))
         }
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-            Column {
+            Column(Modifier.weight(1f, fill = false).padding(end = 4.dp)) {
                 Text(parsed?.let { "%02dh%02d · vague %d".format(it.dateTime.hour, it.dateTime.minute, it.number) } ?: video.name.removeSuffix(".mp4"), fontSize = 12.sp)
                 Text("%.0f s".format(video.durationMs / 1000f) + (resemblance?.let { " · ressemble à %.0f %%".format(it * 100) } ?: ""), fontSize = 11.sp, color = SurfColors.Muted)
             }
