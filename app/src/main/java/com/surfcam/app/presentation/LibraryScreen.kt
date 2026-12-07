@@ -106,7 +106,14 @@ private class PlayRequest(
 private class MontageRequest(val id: String, val title: String, val keys: List<String>)
 
 /** Une session d'un jour : filmée en entier ([group] non nul) ou reconstituée à partir de vagues proches. */
-private class DaySession(val startMs: Long, val endMs: Long, val waves: List<LibraryVideo>, val group: SessionGroup?)
+private class DaySession(
+    val startMs: Long,
+    val endMs: Long,
+    val waves: List<LibraryVideo>,
+    val group: SessionGroup?,
+    /** Clips tombés pendant la session mais absents de son tri (ni gardés, ni ajoutés) : anciens doubles, versions recadrées… */
+    val others: List<LibraryVideo> = emptyList(),
+)
 
 /** Plus de 20 minutes sans vague : c'est une autre session, le même jour. */
 private const val SESSION_GAP_MS = 20 * 60_000L
@@ -471,10 +478,31 @@ fun LibraryScreen(library: VideoLibrary, learning: LearningRepository, sessionRu
     val surferOfClip = remember(videos) { myWaves.allSurfers().mapValues { MyWaves.capitalized(it.value) } }
     fun surferOfVideo(v: LibraryVideo): String? = surferOfClip[v.name.removeSuffix(".mp4")]
 
+    // Pour chaque session filmée qui a un tri (index) : les vagues gardées ou ajoutées, et les autres clips de la plage horaire.
+    val sortedBySession by produceState(emptyMap<Long, Pair<List<String>, Set<String>>>(), videos.size, videos.sumOf { it.name.hashCode().toLong() }) {
+        value = withContext(Dispatchers.IO) {
+            val store = com.surfcam.app.data.library.SessionIndexStore(context)
+            grouping.sessions.filter { it.parts.isNotEmpty() || it.film != null }.mapNotNull { g ->
+                val idx = try { store.read(indexKeyOf(g)) } catch (_: Exception) { null } ?: return@mapNotNull null
+                val kept = idx.filter { it.kind != com.surfcam.app.domain.library.IndexEntry.Kind.REJECTED }.sortedBy { it.startMs }.map { it.name }
+                g.startMs to (kept to kept.toSet())
+            }.toMap()
+        }
+    }
+    val videoByName = remember(videos) { videos.associateBy { it.name.removeSuffix(".mp4") } }
+
+    /** Vagues d'une session filmée : celles de son tri s'il existe, sinon toutes celles de sa plage horaire. */
+    fun wavesOf(g: SessionGroup): Pair<List<LibraryVideo>, List<LibraryVideo>> {
+        val chapters = g.waves.mapNotNull { byKey[it.key] }
+        val sorted = sortedBySession[g.startMs] ?: return chapters to emptyList()
+        val kept = sorted.first.mapNotNull { videoByName[it] }.distinctBy { it.key }
+        return kept to chapters.filter { it.name.removeSuffix(".mp4") !in sorted.second }
+    }
+
     /** Les sessions d'un jour : celles filmées en entier, et les vagues seules regroupées (plus de 20 min d'écart = autre session). */
     fun sessionsOf(day: LocalDate): List<DaySession> {
         val recorded = grouping.sessions.filter { dateOfMs(it.startMs) == day }
-            .map { g -> DaySession(g.startMs, g.endMs, g.waves.mapNotNull { byKey[it.key] }, g) }
+            .map { g -> val (kept, others) = wavesOf(g); DaySession(g.startMs, g.endMs, kept, g, others) }
         val loose = grouping.looseWaves.filter { it.kind == MediaInfo.Kind.WAVE && dateOfMs(it.startMs) == day }.sortedBy { it.startMs }
         val inferred = mutableListOf<MutableList<MediaInfo>>()
         for (w in loose) {
@@ -485,9 +513,9 @@ fun LibraryScreen(library: VideoLibrary, learning: LearningRepository, sessionRu
             .sortedBy { it.startMs }
     }
 
-    val wavesPerDay: Map<LocalDate, Int> = remember(videos) {
+    val wavesPerDay: Map<LocalDate, Int> = remember(videos, sortedBySession) {
         val m = HashMap<LocalDate, Int>()
-        grouping.sessions.forEach { g -> m.merge(dateOfMs(g.startMs), g.waves.size, Int::plus) }
+        grouping.sessions.forEach { g -> m.merge(dateOfMs(g.startMs), wavesOf(g).first.size, Int::plus) }
         grouping.looseWaves.filter { it.kind == MediaInfo.Kind.WAVE }.forEach { w -> m.merge(dateOfMs(w.startMs), 1, Int::plus) }
         m
     }
@@ -541,6 +569,17 @@ fun LibraryScreen(library: VideoLibrary, learning: LearningRepository, sessionRu
                 } else if (s.waves.isNotEmpty()) {
                     Button(onClick = { request = PlayRequest(s.waves.sortedBy { startOf(it) }.map { it.key }, s.waves.minBy { startOf(it) }.key, autoAdvance = true) }) {
                         Text("Voir les vagues")
+                    }
+                }
+            }
+            if (s.others.isNotEmpty()) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "${s.others.size} autre${if (s.others.size > 1) "s" else ""} clip${if (s.others.size > 1) "s" else ""} de cette heure-là ne sont pas dans ton tri",
+                        color = SurfColors.Muted, fontSize = 12.sp, modifier = Modifier.weight(1f),
+                    )
+                    TextButton(onClick = { request = PlayRequest(s.others.sortedBy { startOf(it) }.map { it.key }, s.others.minBy { startOf(it) }.key) }) {
+                        Text("Les voir", fontSize = 12.sp)
                     }
                 }
             }

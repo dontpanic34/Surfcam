@@ -605,8 +605,12 @@ fun PlayerScreen(
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             RoundButton(PlayerIcon.BACK, 40.dp, onClick = onBack)
             Column(Modifier.weight(1f)) {
+                // « Dorian · vague 2 · 12 h 36 » quand on sait qui surfe (numéro parmi ses vagues de cette liste).
+                val who = surferHere
+                val rank = if (who != null) videos.take(index + 1).count { surfers.surferOf(it.name) == who } else 0
+                val clockText = VideoNaming.parse(video.name)?.dateTime?.let { " · ${it.hour} h ${"%02d".format(it.minute)}" }.orEmpty()
                 Text(
-                    VideoNaming.displayTitle(video.name),
+                    if (who != null) "$who · vague $rank$clockText" else VideoNaming.displayTitle(video.name),
                     color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {

@@ -93,6 +93,16 @@ fun MontageScreen(
     BackHandler(onBack = onBack)
 
     val chosen = ordered.filter { it.name in included }
+    // Titre de chaque vague : « Dorian · vague 2 » (numéro dans ce film, par surfeur), sinon « Vague · 12 h 28 ».
+    val surfers = remember { com.surfcam.app.data.library.MyWaves(context) }
+    val titles = remember(ordered) {
+        val count = HashMap<String, Int>()
+        ordered.associate { v ->
+            val who = surfers.surferOf(v.name)
+            val clock = VideoNaming.parse(v.name)?.dateTime?.let { "${it.hour} h ${"%02d".format(it.minute)}" }
+            v.key to (who?.let { "$it · vague ${count.merge(it, 1, Int::plus)}" } ?: ("Vague" + (clock?.let { " · $it" } ?: "")))
+        }
+    }
     val totalMs = chosen.sumOf { it.durationMs }
     val totalBytes = chosen.sumOf { it.sizeBytes }
 
@@ -197,7 +207,7 @@ fun MontageScreen(
                             }
                             Column(Modifier.weight(1f)) {
                                 Text(
-                                    VideoNaming.shortTitle(video.name),
+                                    titles[video.key] ?: VideoNaming.shortTitle(video.name),
                                     color = if (on) SurfColors.Foam else SurfColors.Muted,
                                     fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1,
                                 )
