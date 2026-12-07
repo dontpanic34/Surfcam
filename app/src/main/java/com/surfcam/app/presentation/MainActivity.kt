@@ -76,7 +76,7 @@ class MainActivity : ComponentActivity() {
                 return@setContent
             }
             if (showMine) {
-                MyWavesScreen(library = library, onBack = { showMine = false })
+                MyWavesScreen(library = library, learning = engine.learning, onBack = { showMine = false })
                 return@setContent
             }
             if (showRejects) {

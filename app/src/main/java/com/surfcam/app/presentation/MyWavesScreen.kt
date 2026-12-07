@@ -58,11 +58,14 @@ import kotlinx.coroutines.withContext
  * autres vagues se classent par ressemblance avec les siennes. Aucune vidéo n'est modifiée, déplacée ni supprimée.
  */
 @Composable
-fun MyWavesScreen(library: VideoLibrary, onBack: () -> Unit) {
-    BackHandler(onBack = onBack)
+fun MyWavesScreen(library: VideoLibrary, learning: com.surfcam.app.data.learning.LearningRepository, onBack: () -> Unit) {
     val context = LocalContext.current
     val store = remember { MyWaves(context) }
-    val waves by produceState<List<LibraryVideo>?>(null) {
+    // Lecture d'une vague dans le lecteur de l'appli (liste affichée, vague touchée) ; null = grille.
+    var playing by remember { mutableStateOf<Pair<List<LibraryVideo>, Int>?>(null) }
+    var reload by remember { mutableStateOf(0) }
+    BackHandler { if (playing != null) playing = null else onBack() }
+    val waves by produceState<List<LibraryVideo>?>(null, reload) {
         value = withContext(Dispatchers.IO) {
             library.list().filter { v ->
                 val p = VideoNaming.parse(v.name)
@@ -72,6 +75,25 @@ fun MyWavesScreen(library: VideoLibrary, onBack: () -> Unit) {
     }
     var names by remember { mutableStateOf(store.names()) }
     var who by remember { mutableStateOf(store.allSurfers()) }
+    playing?.let { (list, start) ->
+        PlayerScreen(
+            videos = list,
+            startIndex = start,
+            library = library,
+            learning = learning,
+            onDelete = { video ->
+                library.delete(video)
+                val rest = list.filter { it.key != video.key }
+                playing = if (rest.isEmpty()) null else rest to list.indexOfFirst { it.key == video.key }.coerceIn(0, rest.lastIndex)
+                reload++
+            },
+            onBack = {
+                playing = null
+                who = store.allSurfers()
+            },
+        )
+        return
+    }
     var current by remember { mutableStateOf(names.firstOrNull()) }
     var onlyMine by remember { mutableStateOf(false) }
     val days = remember(waves) { waves.orEmpty().map { it.name.take(10) }.distinct().sortedDescending() }
@@ -111,8 +133,8 @@ fun MyWavesScreen(library: VideoLibrary, onBack: () -> Unit) {
                             if (store.addName(n)) { names = store.names(); current = n }
                         })
                         Text(
-                            if (current == null) "Ajoute ou choisis un surfeur, puis touche ses vagues."
-                            else "Touche les vagues de $current : les autres se classent par ressemblance avec les siennes. " +
+                            if (current == null) "Touche une vague pour la lire. Choisis ou ajoute un surfeur pour attribuer ses vagues."
+                            else "Touche une vague pour la lire ; « + $current » sous l'image pour la lui attribuer. Les autres se classent par ressemblance avec les siennes. " +
                                 "${dayAll.count { isCurrent(it) }} vague(s) de $current, ${dayAll.count { who[it.name.removeSuffix(".mp4")] == null }} sans nom ce jour-là.",
                             color = SurfColors.Muted, fontSize = 13.sp,
                         )
@@ -123,13 +145,16 @@ fun MyWavesScreen(library: VideoLibrary, onBack: () -> Unit) {
                         LazyVerticalGrid(columns = GridCells.Adaptive(150.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxSize()) {
                             items(shown, key = { it.name }) { v ->
                                 val base = v.name.removeSuffix(".mp4")
-                                WaveCell(v, store, who[base], score[base]) {
-                                    val sel = current
-                                    if (sel != null) {
-                                        store.setSurfer(v.name, if (who[base] == sel) null else sel)
-                                        who = store.allSurfers()
-                                    }
-                                }
+                                WaveCell(v, store, who[base], score[base], current,
+                                    onPlay = { playing = shown to shown.indexOf(v) },
+                                    onToggle = {
+                                        val sel = current
+                                        if (sel != null) {
+                                            store.setSurfer(v.name, if (who[base] == sel) null else sel)
+                                            who = store.allSurfers()
+                                        }
+                                    },
+                                )
                             }
                             if (shown.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) { Text("Aucune vague à montrer.", color = SurfColors.Muted) }
                         }
@@ -141,7 +166,7 @@ fun MyWavesScreen(library: VideoLibrary, onBack: () -> Unit) {
 }
 
 @Composable
-private fun WaveCell(video: LibraryVideo, store: MyWaves, surfer: String?, resemblance: Float?, onToggle: () -> Unit) {
+private fun WaveCell(video: LibraryVideo, store: MyWaves, surfer: String?, resemblance: Float?, current: String?, onPlay: () -> Unit, onToggle: () -> Unit) {
     val context = LocalContext.current
     // La vignette de la silhouette si elle existe (vagues filmées depuis cette version), sinon une image tirée de la vidéo.
     val image by produceState<android.graphics.Bitmap?>(null, video.name) {
@@ -159,7 +184,8 @@ private fun WaveCell(video: LibraryVideo, store: MyWaves, surfer: String?, resem
             .clip(RoundedCornerShape(12.dp))
             .background(MaterialTheme.colorScheme.surfaceVariant)
             .border(3.dp, surfer?.let { surferColor(it) } ?: Color.Transparent, RoundedCornerShape(12.dp))
-            .clickable(onClick = onToggle),
+            // Toucher la vague la lit ; attribuer un surfeur se fait avec le bouton sous l'image.
+            .clickable(onClick = onPlay),
     ) {
         Box(Modifier.fillMaxWidth().aspectRatio(1f).background(Color.Black), contentAlignment = Alignment.Center) {
             val bmp = image
@@ -172,15 +198,16 @@ private fun WaveCell(video: LibraryVideo, store: MyWaves, surfer: String?, resem
                 Text(parsed?.let { "%02dh%02d · vague %d".format(it.dateTime.hour, it.dateTime.minute, it.number) } ?: video.name.removeSuffix(".mp4"), fontSize = 12.sp)
                 Text("%.0f s".format(video.durationMs / 1000f) + (resemblance?.let { " · ressemble à %.0f %%".format(it * 100) } ?: ""), fontSize = 11.sp, color = SurfColors.Muted)
             }
-            OutlinedButton(onClick = {
-                try {
-                    context.startActivity(
-                        android.content.Intent(android.content.Intent.ACTION_VIEW).setDataAndType(video.uri, "video/mp4")
-                            .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
-                    )
-                } catch (_: Exception) {
-                }
-            }) { Text("Voir", fontSize = 11.sp) }
+            if (current != null) {
+                val mine = surfer == current
+                val c = surferColor(current)
+                Text(
+                    if (mine) "✓ $current" else "+ $current",
+                    color = if (mine) Color.Black else c, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1,
+                    modifier = Modifier.clip(RoundedCornerShape(50)).background(if (mine) c else Color.Transparent)
+                        .border(1.5.dp, c, RoundedCornerShape(50)).clickable(onClick = onToggle).padding(horizontal = 10.dp, vertical = 6.dp),
+                )
+            }
         }
     }
 }
