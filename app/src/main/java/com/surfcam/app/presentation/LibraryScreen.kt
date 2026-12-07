@@ -332,6 +332,27 @@ fun LibraryScreen(
 
     // Ouverture directe en ajustement d'une vague (depuis « Trier les vagues ») : on retourne là-bas en quittant la revue.
     var adjustFromOutside by remember { mutableStateOf(false) }
+    // Grille « Qui surfe ? » (ex « Trier les vagues ») ouverte depuis une session, et retour vers elle après un ajustement.
+    var whoGrid by remember { mutableStateOf<String?>(null) }
+    var adjustFromGrid by remember { mutableStateOf(false) }
+    whoGrid?.let { gridDay ->
+        MyWavesScreen(library = library, learning = learning, startDay = gridDay, onBack = { whoGrid = null }, onAdjust = { name ->
+            scope.launch {
+                val found = withContext(Dispatchers.IO) {
+                    val all = library.list()
+                    val v = (all + library.listRejected()).firstOrNull { it.name.removeSuffix(".mp4") == name }
+                    v?.let { adjustableSessionIn(all, it) }
+                }
+                if (found != null) {
+                    whoGrid = null
+                    reviewEdit = name
+                    review = found.startMs
+                    adjustFromGrid = true
+                }
+            }
+        })
+        return
+    }
     var adjustHandled by remember { mutableStateOf(false) }
     LaunchedEffect(adjustClip, loaded) {
         if (adjustClip == null || adjustHandled || !loaded) return@LaunchedEffect
@@ -449,6 +470,7 @@ fun LibraryScreen(
                     review = null
                     reviewEdit = null
                     if (adjustFromOutside) { adjustFromOutside = false; onAdjustClosed(); return@SessionReviewScreen }
+                    if (adjustFromGrid) { adjustFromGrid = false; whoGrid = dateOfMs(reviewGroup.startMs).toString(); return@SessionReviewScreen }
                     montage = montageAfterReview
                     montageAfterReview = null
                     scope.launch { videos = withContext(Dispatchers.IO) { library.list() } }
@@ -640,9 +662,24 @@ fun LibraryScreen(
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (g != null && (g.parts.isNotEmpty() || g.film != null)) {
-                    Button(onClick = { review = g.startMs }) { Text("Revoir la session") }
-                    if (g.parts.size > 1 && assembling[g.startMs] == null) {
-                        OutlinedButton(enabled = !sessionRunning, onClick = { confirmMerge = g }) { Text("Recoller en 1 fichier", fontSize = 13.sp) }
+                    Button(onClick = { review = g.startMs }) { Text("Ouvrir la session") }
+                    Box {
+                        var menu by remember { mutableStateOf(false) }
+                        TextButton(onClick = { menu = true }) { Text("⋯", fontSize = 20.sp, color = SurfColors.Foam) }
+                        androidx.compose.material3.DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                            androidx.compose.material3.DropdownMenuItem(
+                                text = { Text("Qui surfe ? (classer par ressemblance)") },
+                                onClick = { menu = false; whoGrid = dateOfMs(g.startMs).toString() },
+                            )
+                            if (g.parts.size > 1 && assembling[g.startMs] == null) androidx.compose.material3.DropdownMenuItem(
+                                text = { Text("Recoller en 1 fichier") }, enabled = !sessionRunning,
+                                onClick = { menu = false; confirmMerge = g },
+                            )
+                            androidx.compose.material3.DropdownMenuItem(
+                                text = { Text("Retrouver les vagues (réanalyser)") }, enabled = !OfflineAnalysis.running && !sessionRunning,
+                                onClick = { menu = false; confirmFind = g },
+                            )
+                        }
                     }
                 } else if (s.waves.isNotEmpty()) {
                     Button(onClick = { request = PlayRequest(s.waves.sortedBy { startOf(it) }.map { it.key }, s.waves.minBy { startOf(it) }.key, autoAdvance = true) }) {
@@ -751,11 +788,27 @@ fun LibraryScreen(
             item(key = "jour") {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(dayLabel(day).uppercase(Locale.FRANCE), color = SurfColors.Muted, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                    TextButton(onClick = { oldList = true; dayFilter = day; tab = "all" }) { Text("Liste détaillée", fontSize = 12.sp) }
                 }
             }
             val list = sessionsOf(day)
             if (list.isEmpty()) item(key = "rien") { Text("Rien de filmé ce jour-là.", color = SurfColors.Muted) }
+            // Films des vagues créés ce jour-là (un seul fichier chacun).
+            val films = playable.filter { VideoNaming.parse(it.name)?.isMontage == true && dateOfMs(startOf(it)) == day }.sortedBy { startOf(it) }
+            if (films.isNotEmpty()) item(key = "films") {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("FILMS CRÉÉS", color = SurfColors.Muted, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    films.forEach { f ->
+                        Row(
+                            Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceVariant)
+                                .clickable { request = PlayRequest(films.map { it.key }, f.key) }.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text("▶ Film des vagues · ${clock(startOf(f))}", color = SurfColors.Foam, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                            Text("${f.durationMs / 60_000} min ${"%02d".format(f.durationMs / 1000 % 60)} s", color = SurfColors.Muted, fontSize = 12.sp)
+                        }
+                    }
+                }
+            }
             items(list, key = { "s-${it.startMs}" }) { s -> DaySessionCard(s) }
         }
     }
@@ -784,7 +837,6 @@ fun LibraryScreen(
                         Column(Modifier.weight(1f)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text("Mes vidéos", color = SurfColors.Foam, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.weight(1f))
-                                FilterPill(if (oldList) "Calendrier" else "Liste", false) { oldList = !oldList; if (!oldList) { selecting = false; chosen.clear() } }
                             }
                             val shown = shownWaves.size + shownSessions.size + shownMontages.size
                             Text(

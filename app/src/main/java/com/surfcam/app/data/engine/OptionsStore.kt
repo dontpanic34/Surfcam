@@ -14,6 +14,11 @@ class OptionsStore(context: Context) {
         if (!prefs.getBoolean("witnessOffV1", false)) {
             prefs.edit().putBoolean("wideWitness", false).putBoolean("witnessOffV1", true).apply()
         }
+        // Rallumé par défaut (décembre 2026, choix de l'utilisateur) : il sert à compter les vagues ratées. Si la caméra le
+        // refuse, la session repart sans lui (voir RecordingEngine.onError).
+        if (!prefs.getBoolean("witnessOnV2", false)) {
+            prefs.edit().putBoolean("wideWitness", true).putBoolean("witnessOnV2", true).apply()
+        }
         if (!prefs.getBoolean("testModeV1", false)) {
             prefs.edit().putBoolean("fullSession", true).putBoolean("testModeV1", true).apply()
         }

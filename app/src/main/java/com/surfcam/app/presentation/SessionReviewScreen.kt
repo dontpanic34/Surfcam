@@ -320,10 +320,20 @@ fun SessionReviewScreen(
                 }
                 // Copie le tri de la session (heures de chaque vague, gardée / rejetée / ajoutée, surfeur) pour le coller
                 // dans une conversation et régler la détection.
-                TextButton(enabled = data != null, onClick = {
-                    clipboard.setText(androidx.compose.ui.text.AnnotatedString(reviewSummary(title, firstPart, sessionStartMs, waves, surfers)))
-                    message = "Bilan copié : colle-le dans la conversation."
-                }) { Text("Copier\nle bilan", color = SurfColors.Aqua, fontSize = 12.sp, lineHeight = 14.sp) }
+                Box {
+                    var menu by remember { mutableStateOf(false) }
+                    TextButton(onClick = { menu = true }) { Text("⋯", color = SurfColors.Foam, fontSize = 22.sp) }
+                    androidx.compose.material3.DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                        androidx.compose.material3.DropdownMenuItem(
+                            text = { Text("Copier le bilan (pour régler la détection)") }, enabled = data != null,
+                            onClick = {
+                                menu = false
+                                clipboard.setText(androidx.compose.ui.text.AnnotatedString(reviewSummary(title, firstPart, sessionStartMs, waves, surfers)))
+                                message = "Bilan copié : colle-le dans la conversation."
+                            },
+                        )
+                    }
+                }
             }
 
             // Films des surfeurs, toujours visibles en haut (plus besoin de descendre sous toutes les vagues).

@@ -65,6 +65,8 @@ fun MyWavesScreen(
     learning: com.surfcam.app.data.learning.LearningRepository,
     onBack: () -> Unit,
     onAdjust: (String) -> Unit = {},
+    /** Jour affiché à l'ouverture (« 2026-12-07 »), sinon le plus récent. */
+    startDay: String? = null,
 ) {
     val context = LocalContext.current
     val store = remember { MyWaves(context) }
@@ -132,7 +134,7 @@ fun MyWavesScreen(
     var current by remember { mutableStateOf(names.firstOrNull()) }
     var onlyMine by remember { mutableStateOf(false) }
     val days = remember(waves) { waves.orEmpty().map { it.name.take(10) }.distinct().sortedDescending() }
-    var day by remember(days) { mutableStateOf(days.firstOrNull()) }
+    var day by remember(days) { mutableStateOf(startDay?.takeIf { it in days } ?: days.firstOrNull()) }
     SurfCamTheme {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {

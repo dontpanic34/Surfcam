@@ -3,6 +3,7 @@ package com.surfcam.app.presentation
 import android.content.Context
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -87,6 +88,12 @@ fun MontageScreen(
     fun persist() {
         prefs.edit().putStringSet(montageId, included.toSet()).apply()
     }
+    // Le film créé (un seul fichier) : retenu par montage pour le retrouver en rouvrant cet écran.
+    var film by remember { mutableStateOf<LibraryVideo?>(null) }
+    androidx.compose.runtime.LaunchedEffect(montageId) {
+        val name = prefs.getString("film_$montageId", null) ?: return@LaunchedEffect
+        film = withContext(Dispatchers.IO) { library.list().firstOrNull { it.name == name && !it.pending } }
+    }
     var progress by remember { mutableStateOf<Float?>(null) }
     var assembler by remember { mutableStateOf<SessionAssembler?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -125,6 +132,20 @@ fun MontageScreen(
                 )
                 error?.let { Text(it, color = SurfColors.Warn, fontSize = 12.sp) }
 
+                film?.let { f ->
+                    if (progress == null) Column(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(SurfColors.Aqua.copy(alpha = 0.15f))
+                            .border(1.5.dp, SurfColors.Aqua, RoundedCornerShape(14.dp)).padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text("✓ Film prêt : ${formatMontageDuration(f.durationMs)} · ${formatMontageSize(f.sizeBytes)}", color = SurfColors.Foam, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                        Text("Un seul fichier, aussi visible dans la galerie du téléphone.", color = SurfColors.Muted, fontSize = 12.sp)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(onClick = { onPreview(listOf(f)) }) { Text("▶ Lire le film") }
+                            OutlinedButton(onClick = { shareVideo(context, f) }) { Text("Partager le film") }
+                        }
+                    }
+                }
                 if (progress != null) {
                     LinearProgressIndicator(progress = { progress ?: 0f }, modifier = Modifier.fillMaxWidth(), color = SurfColors.Aqua)
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -133,7 +154,7 @@ fun MontageScreen(
                     }
                 } else {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Button(onClick = { onPreview(chosen) }, enabled = chosen.isNotEmpty()) { Text("Lire le film") }
+                        OutlinedButton(onClick = { onPreview(chosen) }, enabled = chosen.isNotEmpty()) { Text("Aperçu") }
                         OutlinedButton(
                             enabled = chosen.size >= 2,
                             onClick = {
@@ -148,10 +169,17 @@ fun MontageScreen(
                                     }
                                     progress = null
                                     assembler = null
-                                    if (problem != null) error = problem else onExported("Film des vagues créé : ${chosen.size} vagues, ${formatMontageDuration(totalMs)}.")
+                                    if (problem != null) error = problem else {
+                                        val base = VideoNaming.montageName(first)
+                                        film = withContext(Dispatchers.IO) {
+                                            library.list().filter { it.name.removeSuffix(".mp4").startsWith(base) && !it.pending }.maxByOrNull { it.modifiedMs }
+                                        }
+                                        film?.let { prefs.edit().putString("film_$montageId", it.name).apply() }
+                                        onExported("Film des vagues créé : ${chosen.size} vagues, ${formatMontageDuration(totalMs)}.")
+                                    }
                                 }
                             },
-                        ) { Text("Créer le film") }
+                        ) { Text(if (film != null) "Recréer le film" else "Créer le film") }
                         OutlinedButton(onClick = {
                             val all = ordered.map { it.name }
                             if (included.size == all.size) included.clear() else { included.clear(); included.addAll(all) }

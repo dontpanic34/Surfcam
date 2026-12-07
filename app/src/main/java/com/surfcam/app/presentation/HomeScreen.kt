@@ -350,7 +350,6 @@ fun HomeScreen(
 
                 Heading("Après la session")
                 ListCard {
-                    if (!running) ListRow("Trier les vagues", "Dire qui surfe chaque vague", "›", onClick = onOpenMine)
                     ListRow("Mes vidéos", if (videoCount == 0) "Rien d'enregistré pour l'instant" else "Vagues, sessions", if (videoCount > 0) "$videoCount ›" else "›", onClick = onOpenLibrary)
                     if (!running && rejectCount > 0) ListRow("Vagues rejetées", "Récupérer les bonnes", "$rejectCount ›", onClick = onOpenRejects)
                     if (!running) ListRow("Exporter une journée", "Vers le dossier choisi (Drive)", "›", onClick = { showExportAll = true })
@@ -362,7 +361,7 @@ fun HomeScreen(
                     SwitchRow("Garder toute la session", "≈ ${options.gigabytesPerHour()} Go par heure", options.fullSession, enabled = !running) { onOptionsChange(options.copy(fullSession = it)) }
                     SwitchRow("Écran noir après 1 min", "Économise la batterie", options.sleepScreen) { onOptionsChange(options.copy(sleepScreen = it)) }
                     SwitchRow("Flash clignotant", "Pour voir de l'eau que ça filme", options.ledBlink) { onOptionsChange(options.copy(ledBlink = it)) }
-                    SwitchRow("Témoin large (à l'essai)", "Filme tout le pic en même temps, pour compter les vagues · ≈ 3,6 Go/h", options.wideWitness, enabled = !running) {
+                    SwitchRow("Témoin large", "Filme tout le pic en même temps, pour compter les vagues · ≈ 3,6 Go/h", options.wideWitness, enabled = !running) {
                         onOptionsChange(options.copy(wideWitness = it))
                     }
                     SwitchRow("Image HDR 10 bits (à l'essai)", "Comme l'appli Google : moins de bruit, plus de nuances", options.hdr, enabled = !running) {
