@@ -19,6 +19,7 @@ class GyroYaw(context: Context) : SensorEventListener {
     private val gravitySensor = manager.getDefaultSensor(Sensor.TYPE_GRAVITY) ?: manager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
     private val g = FloatArray(3)
     private var lastTs = 0L
+    private var lastDiagTs = 0L
 
     /** Rotation cumulée depuis le démarrage, en degrés (positif vers la droite). */
     @Volatile
@@ -68,6 +69,15 @@ class GyroYaw(context: Context) : SensorEventListener {
                         rateDegPerSec = panRight
                         cumulativeDeg += panRight * dt
                         timeline.add(ts / 1000L, cumulativeDeg.toDouble())
+                        // Instrumentation : une ligne toutes les 20 ms environ (50 Hz) dans le journal de diagnostic.
+                        if (ts - lastDiagTs >= DIAG_PERIOD_NS && com.surfcam.app.data.engine.Diag.on) {
+                            lastDiagTs = ts
+                            val d = com.surfcam.app.data.engine.Diag
+                            d.line(
+                                "G;${ts / 1000L};${d.f(cumulativeDeg, 3)};${d.f(panRight, 2)};${d.f(e.values[0], 4)};${d.f(e.values[1], 4)};${d.f(e.values[2], 4)};" +
+                                    "${d.f(g[0], 3)};${d.f(g[1], 3)};${d.f(g[2], 3)}",
+                            )
+                        }
                     }
                 }
                 lastTs = ts
@@ -76,4 +86,8 @@ class GyroYaw(context: Context) : SensorEventListener {
     }
 
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+
+    private companion object {
+        const val DIAG_PERIOD_NS = 19_000_000L
+    }
 }

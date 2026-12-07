@@ -185,7 +185,31 @@ class Tracker(val config: TrackerConfig = TrackerConfig()) {
     private val tracks = mutableListOf<Track>()
     private var nextId = 1
 
+    /**
+     * Instrumentation : reçoit chaque association (avant la mise à jour du filtre), chaque nouvelle piste et chaque piste
+     * fermée. Lecture seule : brancher ou non ce crochet ne change aucune décision du pisteur.
+     */
+    var diagnostics: ((TrackerDiag) -> Unit)? = null
+
     val active: List<Track> get() = tracks.toList()
+
+    private fun diagAssoc(kind: Char, t: Track, o: Observation, timeUs: Long) {
+        val sink = diagnostics ?: return
+        val r = Track.measurementVar(o, config)
+        val sa = t.az.innovationVar(r)
+        val se = t.el.innovationVar(r)
+        val da = o.azimuthDeg - t.az.x
+        val de = o.elevationDeg - t.el.x
+        sink(
+            TrackerDiag(
+                kind = kind, timeUs = timeUs, trackId = t.id,
+                predictedAzDeg = t.az.x, predictedElDeg = t.el.x,
+                measuredAzDeg = o.azimuthDeg, measuredElDeg = o.elevationDeg,
+                mahalanobis2 = da * da / sa + de * de / se, sigmaAzDeg = sqrt(sa), sigmaElDeg = sqrt(se),
+                ageUs = timeUs - t.lastSeenUs, sizeRatio = o.bodyDeg / t.bodyDeg.coerceAtLeast(1e-6), hits = t.hits,
+            ),
+        )
+    }
 
     fun track(id: Int): Track? = tracks.firstOrNull { it.id == id }
 
@@ -228,6 +252,7 @@ class Tracker(val config: TrackerConfig = TrackerConfig()) {
             if (j < 0) continue
             used[j] = true
             val o = observations[j]
+            diagAssoc('A', t, o, timeUs)
             val r = Track.measurementVar(o, config)
             t.az.update(o.azimuthDeg, r)
             t.el.update(o.elevationDeg, r)
@@ -265,6 +290,7 @@ class Tracker(val config: TrackerConfig = TrackerConfig()) {
             if (bestJ < 0) continue
             used[bestJ] = true
             val o = observations[bestJ]
+            diagAssoc('S', t, o, timeUs)
             val r = Track.measurementVar(o, config)
             t.az.update(o.azimuthDeg, r)
             t.el.update(o.elevationDeg, r)
@@ -283,6 +309,17 @@ class Tracker(val config: TrackerConfig = TrackerConfig()) {
                 val t = Track(nextId++, o, config)
                 updateMarker(t, o)
                 tracks += t
+                diagnostics?.invoke(
+                    TrackerDiag('N', timeUs, t.id, o.azimuthDeg, o.elevationDeg, o.azimuthDeg, o.elevationDeg, 0.0, 0.0, 0.0, 0, 1.0, t.hits),
+                )
+            }
+        }
+        diagnostics?.let { sink ->
+            for (t in tracks) {
+                val missing = timeUs - t.lastSeenUs
+                if (missing > config.maxMissingUs || (t.hits < 2 && missing > config.tentativeMissingUs)) {
+                    sink(TrackerDiag('F', timeUs, t.id, t.az.x, t.el.x, Double.NaN, Double.NaN, 0.0, 0.0, 0.0, missing, 0.0, t.hits))
+                }
             }
         }
         tracks.removeAll {
@@ -318,3 +355,24 @@ class Tracker(val config: TrackerConfig = TrackerConfig()) {
     /** Distance angulaire (degrés) entre la position prédite d'une piste et un azimut donné. */
     fun azimuthGap(track: Track, azimuthDeg: Double) = abs(track.azimuthDeg - azimuthDeg)
 }
+
+/**
+ * Une trace du pisteur (instrumentation). [kind] : 'A' association normale, 'S' seconde chance (piste de l'utilisateur),
+ * 'N' nouvelle piste, 'F' piste fermée. Positions en degrés absolus ; [mahalanobis2] = distance au carré utilisée par la porte ;
+ * [ageUs] = temps écoulé depuis la dernière observation de la piste (avant celle-ci).
+ */
+data class TrackerDiag(
+    val kind: Char,
+    val timeUs: Long,
+    val trackId: Int,
+    val predictedAzDeg: Double,
+    val predictedElDeg: Double,
+    val measuredAzDeg: Double,
+    val measuredElDeg: Double,
+    val mahalanobis2: Double,
+    val sigmaAzDeg: Double,
+    val sigmaElDeg: Double,
+    val ageUs: Long,
+    val sizeRatio: Double,
+    val hits: Int,
+)

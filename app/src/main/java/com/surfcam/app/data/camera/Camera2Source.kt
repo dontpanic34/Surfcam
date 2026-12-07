@@ -108,6 +108,20 @@ class Camera2Source(context: Context) {
     private var witnessSurface: Surface? = null
     private var widePhysicalId: String? = null
     private var analysisWide = false
+
+    // Instrumentation : compteurs pour le journal de diagnostic, et rapport Camera2 écrit une fois par session.
+    @Volatile
+    var captureFailures = 0L
+        private set
+    @Volatile
+    var buffersLost = 0L
+        private set
+    /** Fichier où écrire le rapport Camera2 de la session (null : pas de rapport). */
+    @Volatile
+    var reportFile: java.io.File? = null
+    private var reportDone = false
+    private var reportWideSize: Size? = null
+    private var diagFrameCounter = 0L
     private var witnessConfirmed = false
     private var analysisDropped = false
     private var fpsRange: Range<Int>? = null
@@ -324,6 +338,8 @@ class Camera2Source(context: Context) {
         this.witnessSurface = if (tenBit) null else witnessSurface
         this.analysisWide = analysisOnWide && !tenBit && probe.widePhysicalId != null
         this.widePhysicalId = probe.widePhysicalId
+        this.reportWideSize = probe.wideAnalysisSize
+        this.reportDone = false
         this.witnessConfirmed = false
         this.encoderSurface = encoderSurface
         this.previewSurface = previewSurface
@@ -510,6 +526,7 @@ class Camera2Source(context: Context) {
                             }
                             unlock()
                             applyRequest()
+                            scheduleReport()
                         }
 
                         override fun onConfigureFailed(failed: CameraCaptureSession) {
@@ -681,12 +698,54 @@ class Camera2Source(context: Context) {
 
     private fun supports(available: IntArray?, mode: Int): Boolean = available?.contains(mode) == true
 
+    /** Rapport Camera2 (interrogation seulement), 3 s après la mise en route de la session, une fois par session. */
+    private fun scheduleReport() {
+        val file = reportFile ?: return
+        if (reportDone) return
+        reportDone = true
+        handler.postDelayed({
+            val dev = device ?: return@postDelayed
+            if (closed) return@postDelayed
+            val current = "film=${encoderSurface != null} écran=${previewSurface != null} analyse=${if (analysisSurface == null) "aucune" else if (analysisWide) "objectif principal $widePhysicalId" else "téléobjectif"}" +
+                " témoin=${witnessSurface != null} HDR=$tenBit objectif=${physicalId ?: "logique"} principal=${widePhysicalId ?: "-"} cas_d_usage=$useStreamUseCases"
+            try {
+                Camera2Report.write(file, manager, dev, physicalId, widePhysicalId, reportWideSize, current, executor)
+                com.surfcam.app.data.engine.SessionLog.ev("camera2", "rapport Camera2 écrit : ${file.name}")
+            } catch (t: Throwable) {
+                com.surfcam.app.data.engine.SessionLog.ev("camera2", "rapport Camera2 impossible : ${t.javaClass.simpleName} ${t.message}")
+            }
+        }, 3_000)
+    }
+
     private val captureCallback = object : CameraCaptureSession.CaptureCallback() {
+        override fun onCaptureFailed(session: CameraCaptureSession, request: CaptureRequest, failure: android.hardware.camera2.CaptureFailure) {
+            captureFailures++
+            com.surfcam.app.data.engine.Diag.line("K;${com.surfcam.app.data.engine.Diag.nowUs()};echec_capture;image ${failure.frameNumber} raison ${failure.reason}${if (failure.wasImageCaptured()) " (image prise)" else ""}")
+        }
+
+        override fun onCaptureBufferLost(session: CameraCaptureSession, request: CaptureRequest, target: Surface, frameNumber: Long) {
+            buffersLost++
+            val which = when (target) {
+                encoderSurface -> "film"
+                previewSurface -> "écran"
+                analysisSurface -> "analyse"
+                witnessSurface -> "témoin"
+                else -> "autre"
+            }
+            com.surfcam.app.data.engine.Diag.line("K;${com.surfcam.app.data.engine.Diag.nowUs()};tampon_perdu;$which image $frameNumber")
+        }
+
         override fun onCaptureCompleted(
             session: CameraCaptureSession,
             request: CaptureRequest,
             result: TotalCaptureResult,
         ) {
+            if (com.surfcam.app.data.engine.Diag.on && ++diagFrameCounter % 5 == 0L) {
+                com.surfcam.app.data.engine.Diag.line(
+                    "X;${(result.get(CaptureResult.SENSOR_TIMESTAMP) ?: 0L) / 1_000};${result.get(CaptureResult.SENSOR_EXPOSURE_TIME) ?: -1};" +
+                        "${result.get(CaptureResult.SENSOR_SENSITIVITY) ?: -1};${result.frameNumber}",
+                )
+            }
             reportLens(result)
             if (!lockExposure || locked || lockPending) return
             framesSinceChange++

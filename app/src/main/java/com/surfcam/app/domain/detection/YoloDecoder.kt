@@ -25,6 +25,13 @@ class Letterbox(val sourceWidth: Int, val sourceHeight: Int, val inputWidth: Int
 
 data class DecoderConfig(
     val confidenceThreshold: Float = 0.25f,
+    /**
+     * Instrumentation : les boîtes entre ce seuil et [confidenceThreshold] sont gardées à part ([YoloDecoder.lastWeak]) pour le
+     * journal de diagnostic, jamais transmises au suivi. La suppression des doublons trie par score décroissant sans limite de
+     * nombre : une boîte plus faible ne peut pas en effacer une plus sûre, donc les boîtes sûres rendues restent exactement
+     * les mêmes qu'avec un seul seuil à [confidenceThreshold].
+     */
+    val diagnosticThreshold: Float = 0.10f,
     val iouThreshold: Float = 0.45f,
     /** Numéro de la classe cherchée dans la sortie du modèle (COCO : 0 = personne). */
     val personClass: Int = 0,
@@ -37,12 +44,18 @@ data class DecoderConfig(
  */
 class YoloDecoder(private val config: DecoderConfig = DecoderConfig()) {
 
+    /** Boîtes peu sûres de la dernière image (entre [DecoderConfig.diagnosticThreshold] et le seuil normal), après NMS. */
+    @Volatile
+    var lastWeak: List<Detection> = emptyList()
+        private set
+
     fun decode(output: FloatArray, anchors: Int, letterbox: Letterbox, timestampUs: Long): List<Detection> {
         val scoreRow = (4 + config.personClass) * anchors
         val candidates = ArrayList<Detection>()
+        val floor = minOf(config.diagnosticThreshold, config.confidenceThreshold)
         for (a in 0 until anchors) {
             val score = output[scoreRow + a]
-            if (score < config.confidenceThreshold) continue
+            if (score < floor) continue
             val cx = output[a]
             val cy = output[anchors + a]
             val w = output[2 * anchors + a]
@@ -55,7 +68,9 @@ class YoloDecoder(private val config: DecoderConfig = DecoderConfig()) {
             )
             candidates += Detection(box, score, timestampUs)
         }
-        return nonMaxSuppression(candidates)
+        val kept = nonMaxSuppression(candidates)
+        lastWeak = kept.filter { it.confidence < config.confidenceThreshold }
+        return kept.filter { it.confidence >= config.confidenceThreshold }
     }
 
     private fun nonMaxSuppression(candidates: List<Detection>): List<Detection> {

@@ -622,6 +622,7 @@ class RecordingEngine(private val context: Context) {
                     // de la précédente prenait le même numéro, donc le même nom, et l'export vers le Drive sautait la seconde.
                     is ClipAction.Start -> if (clips.startFrom(action.fromUs, waveCounter + 1)) {
                         waveCounter++
+                        if (Diag.on) Diag.line("C;${Diag.nowUs()};vague ${waveCounter};${Diag.f(clips.lastPreRollSec, 2)}")
                         clipStartPtsUs = clips.lastStartPtsUs
                         currentClipAuto = true
                         synchronized(rideStats) { rideStats.clear() }
@@ -679,6 +680,7 @@ class RecordingEngine(private val context: Context) {
             override fun onBrain(output: com.surfcam.core.BrainOutput) {
                 val cmd = output.command
                 cmd.gimbalOrder?.let { o ->
+                    if (Diag.on) Diag.line("O;${Diag.nowUs()};${Diag.f(o.deltaDeg, 3)};${Diag.f(o.durationUs / 1e6, 3)};${cmd.state.label};${cmd.targetTrackId ?: -1}")
                     follower?.executeOrder(o.deltaDeg, o.durationUs / 1e6, "${cmd.state.label} : ${cmd.note}")
                     journalWriter?.let { w -> synchronized(w) { com.surfcam.core.journal.FrameJournal.writeEvent(w, o.startUs, "ordre", "%+.2f° en %.2f s · ${cmd.state.label} · ${cmd.note}".format(o.deltaDeg, o.durationUs / 1e6)) } }
                 }
@@ -828,6 +830,7 @@ class RecordingEngine(private val context: Context) {
         horizonGivenUp = false
         sessionGravity = com.surfcam.app.data.gimbal.GravityRoll(context, displayRotationDegreesForLevel).also { it.start() }
         lastRelevelMs = android.os.SystemClock.elapsedRealtime()
+        source.reportFile = camera2File
         source.open(probe, encoderSurface, previewSurface, pipeline?.surface, startZoom, witnessSurface = witnessSurface, analysisOnWide = dual, listener = object : Camera2Source.Listener {
             override fun onDualRefused(why: String) {
                 SessionLog.ev("double", "DOUBLE CAMÉRA REFUSÉE ($why) : nouvel essai sur une seule caméra (zoom dynamique)")
@@ -1110,6 +1113,7 @@ class RecordingEngine(private val context: Context) {
                 "batterie=${b?.first ?: "?"}%${if (b?.second == true) " (charge)" else ""} · courant≈${currentMilliamps()} mA · chaleur niveau ${st.thermalLevel} · ${st.captureInfo ?: "-"} · ${st.gimbalStatus ?: "sans gimbal"} · vagues=${st.waves} · clip actif=${st.clipActive} · horizon ${sessionGravity?.rollDeg?.let { "%+.1f°".format(it) } ?: "?"}",
             )
             keepHorizonLevel(now, st.clipActive)
+            diagStatus()
         }
     }
 
@@ -1324,7 +1328,7 @@ class RecordingEngine(private val context: Context) {
     private var journalFile: java.io.File? = null
 
     /** Copie le journal de capteurs dans Téléchargements/SurfCam/Journaux, pour l'envoyer et rejouer la session sur ordinateur. */
-    private fun exportJournal(file: java.io.File) {
+    private fun exportJournal(file: java.io.File, remember: Boolean = true) {
         try {
             val values = android.content.ContentValues().apply {
                 put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, file.name)
@@ -1333,8 +1337,8 @@ class RecordingEngine(private val context: Context) {
             }
             val uri = context.contentResolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return
             context.contentResolver.openOutputStream(uri)?.use { out -> file.inputStream().use { it.copyTo(out) } }
-            context.getSharedPreferences("rapport", Context.MODE_PRIVATE).edit().putString("journalUri", uri.toString()).apply()
-            SessionLog.ev("journal", "journal de capteurs copié dans Téléchargements/SurfCam/Journaux/${file.name} (${file.length() / 1024} Ko)")
+            if (remember) context.getSharedPreferences("rapport", Context.MODE_PRIVATE).edit().putString("journalUri", uri.toString()).apply()
+            SessionLog.ev("journal", "${if (remember) "journal de capteurs" else "fichier de diagnostic"} copié dans Téléchargements/SurfCam/Journaux/${file.name} (${file.length() / 1024} Ko)")
         } catch (e: Exception) {
             SessionLog.ev("journal", "copie du journal impossible : ${e.message}")
         }
@@ -1373,8 +1377,10 @@ class RecordingEngine(private val context: Context) {
         }
         try {
             val dir = java.io.File(context.filesDir, "journaux").apply { mkdirs() }
-            val name = "SurfCam-journal-" + java.text.SimpleDateFormat("yyyy-MM-dd_HH'h'mm", java.util.Locale.US).format(java.util.Date()) + ".txt"
+            val stamp = java.text.SimpleDateFormat("yyyy-MM-dd_HH'h'mm", java.util.Locale.US).format(java.util.Date())
+            val name = "SurfCam-journal-$stamp.txt"
             val f = java.io.File(dir, name)
+            startDiagnostics(brain, dir, stamp)
             journalFile = f
             val w = java.io.BufferedWriter(java.io.FileWriter(f), 64 * 1024)
             w.write(com.surfcam.core.journal.FrameJournal.HEADER + "\n")
@@ -1387,9 +1393,68 @@ class RecordingEngine(private val context: Context) {
         SessionLog.ev("cerveau", "nouveau cerveau actif · sujet $subject · règles ${p.brain?.rides?.config?.version}")
     }
 
+    // Instrumentation : journal de diagnostic et rapport Camera2 de la session (fichiers séparés du journal de capteurs).
+    private var diagFile: java.io.File? = null
+    private var camera2File: java.io.File? = null
+
+    private fun startDiagnostics(brain: com.surfcam.core.SurfBrain, dir: java.io.File, stamp: String) {
+        try {
+            val df = java.io.File(dir, "SurfCam-diag-$stamp.txt")
+            diagFile = df
+            camera2File = java.io.File(dir, "SurfCam-camera2-$stamp.txt")
+            Diag.journal?.close()
+            Diag.journal = DiagJournal(df)
+            brain.tracker.diagnostics = { d ->
+                if (d.kind == 'F') {
+                    Diag.line("F;${d.timeUs};${d.trackId};${d.ageUs / 1_000};${d.hits}")
+                } else {
+                    Diag.line(
+                        "A;${d.timeUs};${d.trackId};${d.kind};${Diag.f(d.predictedAzDeg, 4)};${Diag.f(d.predictedElDeg, 4)};" +
+                            "${Diag.f(d.measuredAzDeg, 4)};${Diag.f(d.measuredElDeg, 4)};${Diag.f(d.mahalanobis2, 2)};" +
+                            "${Diag.f(d.sigmaAzDeg, 4)};${Diag.f(d.sigmaElDeg, 4)};${d.ageUs / 1_000};${Diag.f(d.sizeRatio, 2)}",
+                    )
+                }
+            }
+            SessionLog.ev("diag", "journal de diagnostic : ${df.name}")
+        } catch (e: Exception) {
+            SessionLog.ev("diag", "journal de diagnostic impossible : ${e.message}")
+        }
+    }
+
+    /** Ligne d'état toutes les 10 s : chaleur, batterie, latence des analyses, images perdues, lignes perdues. */
+    private fun diagStatus() {
+        val journal = Diag.journal ?: return
+        try {
+            val pm = context.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
+            val status = if (android.os.Build.VERSION.SDK_INT >= 29) pm.currentThermalStatus else -1
+            val headroom = if (android.os.Build.VERSION.SDK_INT >= 30) pm.getThermalHeadroom(10) else Float.NaN
+            val intent = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+            val tempC = (intent?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, Int.MIN_VALUE) ?: Int.MIN_VALUE).let { if (it == Int.MIN_VALUE) Double.NaN else it / 10.0 }
+            val t = analysis?.takeTimingStats() ?: longArrayOf(0, -1, -1, 0)
+            val cam = camera
+            Diag.line(
+                "S;${Diag.nowUs()};$status;${Diag.f(headroom, 3)};${batteryPercent()?.first ?: -1};${Diag.f(tempC, 1)};${currentMilliamps()};" +
+                    "${t[0]};${t[1]};${t[2]};${cam?.captureFailures ?: -1};${cam?.buffersLost ?: -1};${t[3]};${journal.droppedCount}",
+            )
+        } catch (e: Exception) {
+            Diag.line("S;${Diag.nowUs()};erreur ${e.javaClass.simpleName}")
+        }
+    }
+
+    private fun stopDiagnostics() {
+        val journal = Diag.journal
+        Diag.journal = null
+        journal?.close()
+        diagFile?.let { if (it.exists()) exportJournal(it, remember = false) }
+        camera2File?.let { if (it.exists()) exportJournal(it, remember = false) }
+        diagFile = null
+        camera2File = null
+    }
+
     private fun teardownPipeline() {
         watchZoom = null
         dualWatch = null
+        stopDiagnostics()
         sessionGravity?.stop()
         sessionGravity = null
         journalWriter?.let { w -> try { synchronized(w) { w.flush(); w.close() } } catch (_: Exception) {} }

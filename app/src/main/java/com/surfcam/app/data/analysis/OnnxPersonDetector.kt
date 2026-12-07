@@ -23,6 +23,9 @@ class OnnxPersonDetector(context: Context) : AutoCloseable {
     private val session: OrtSession
     private val inputName: String
     private val decoder = YoloDecoder()
+
+    /** Instrumentation : boîtes peu sûres (0,10 à 0,25) de la dernière image, pour le journal de diagnostic seulement. */
+    val lastWeak: List<Detection> get() = decoder.lastWeak
     private val output = FloatArray(OUTPUT_ROWS * ANCHORS)
 
     init {

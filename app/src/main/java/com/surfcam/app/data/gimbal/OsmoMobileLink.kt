@@ -133,8 +133,20 @@ class OsmoMobileLink(private val context: Context) {
     /** Pivote d'un angle donné (degrés, signé) en [seconds] secondes, sans passer par le calibrage de vitesse. */
     fun rotateBy(degrees: Float, seconds: Float) {
         val packet = DjiPackets.rotateBy((degrees * 10).toInt().coerceIn(-1800, 1800), (seconds * 10).toInt().coerceIn(1, 255))
+        val d = com.surfcam.app.data.engine.Diag
+        if (d.on) {
+            diagRotatePending = true
+            d.line("B;${d.nowUs()};ordre;${d.f(degrees, 2)}° en ${d.f(seconds, 2)} s")
+        }
         send(packet, force = true)
+        diagRotatePending = false
     }
+
+    // Instrumentation : vrai pendant l'envoi d'un ordre de rotation, pour ne journaliser que ceux-là (pas la batterie, etc.).
+    @Volatile
+    private var diagRotatePending = false
+    @Volatile
+    private var diagLastRotateWriteUs = 0L
 
     /** Fait pivoter le téléphone autour de l'axe de la caméra (degrés, signé) pour redresser l'horizon. */
     /** Champ de l'ordre qui porte le roulis (2 ou 3), appris par la mise à niveau et gardé dans les préférences du gimbal. */
@@ -169,7 +181,14 @@ class OsmoMobileLink(private val context: Context) {
         val p = waiting ?: return
         val stop = waitingIsStop
         waiting = null
-        if (!write(p)) {
+        val ok = write(p)
+        val d = com.surfcam.app.data.engine.Diag
+        if (d.on && !stop) {
+            val now = d.nowUs()
+            if (ok) diagLastRotateWriteUs = now
+            d.line("B;$now;reessai;${if (ok) "ok" else "échec"} (essai ${waitingTries + 1})")
+        }
+        if (!ok) {
             if (++waitingTries <= 20) {
                 waiting = p; waitingIsStop = stop
                 handler.postDelayed({ retryWaiting() }, 15)
@@ -215,7 +234,14 @@ class OsmoMobileLink(private val context: Context) {
         if (g !== gatt || c !== writeChar) return
         val isStop = packet.contentEquals(DjiPackets.rotate(0, 5))
         if (waiting != null && waitingIsStop && !isStop) return
-        if (waiting != null || !write(packet)) {
+        val wrote = waiting == null && write(packet)
+        if (diagRotatePending) {
+            val d = com.surfcam.app.data.engine.Diag
+            val now = d.nowUs()
+            if (wrote) diagLastRotateWriteUs = now
+            d.line("B;$now;${if (wrote) "ecrit;ok" else "attente;${if (waiting != null) "écriture précédente en cours" else "écriture refusée"}"}")
+        }
+        if (!wrote) {
             if (waiting == null || isStop || !waitingIsStop) { waiting = packet; waitingIsStop = isStop; waitingTries = 0 }
             handler.removeCallbacksAndMessages(RETRY_TOKEN)
             handler.postAtTime({ retryWaiting() }, RETRY_TOKEN, SystemClock.uptimeMillis() + 15)
@@ -223,6 +249,14 @@ class OsmoMobileLink(private val context: Context) {
     }
 
     private val callback = object : BluetoothGattCallback() {
+        // Instrumentation : accusé de réception d'une écriture, journalisé s'il suit de près un ordre de rotation.
+        override fun onCharacteristicWrite(g: BluetoothGatt, characteristic: BluetoothGattCharacteristic, status: Int) {
+            val d = com.surfcam.app.data.engine.Diag
+            if (!d.on) return
+            val now = d.nowUs()
+            if (diagLastRotateWriteUs > 0 && now - diagLastRotateWriteUs < 1_000_000) d.line("B;$now;accuse;statut $status")
+        }
+
         override fun onConnectionStateChange(g: BluetoothGatt, status: Int, newState: Int) {
             if (newState == BluetoothProfile.STATE_CONNECTED) {
                 _state.update { it.copy(status = "Connecté, lecture des services…") }

@@ -64,4 +64,28 @@ class YoloDecoderTest {
         assertEquals(960f, lb.toSourceX(640f), 0.5f)
         assertEquals(540f, lb.toSourceY(8 + 360f), 1f)
     }
+
+    @Test
+    fun weakBoxesForTheJournalNeverChangeTheBoxesGivenToTheTracker() {
+        // Instrumentation : descendre à 0,10 pour le journal ne doit rien changer aux boîtes ≥ 0,25 (même liste, même ordre).
+        val rnd = java.util.Random(42)
+        val anchors = 400
+        repeat(200) {
+            val out = FloatArray(5 * anchors)
+            for (a in 0 until anchors) {
+                // Boîtes groupées pour provoquer beaucoup de recouvrements, scores étalés de 0 à 1.
+                out[a] = 100f + rnd.nextInt(8) * 40f + rnd.nextFloat() * 20f
+                out[anchors + a] = 100f + rnd.nextInt(4) * 40f + rnd.nextFloat() * 20f
+                out[2 * anchors + a] = 20f + rnd.nextFloat() * 40f
+                out[3 * anchors + a] = 30f + rnd.nextFloat() * 60f
+                out[4 * anchors + a] = rnd.nextFloat()
+            }
+            val lb = Letterbox(640, 640, 640, 640)
+            val reference = YoloDecoder(DecoderConfig(diagnosticThreshold = 0.25f)).decode(out, anchors, lb, 0L)
+            val decoder = YoloDecoder()
+            val withWeak = decoder.decode(out, anchors, lb, 0L)
+            assertEquals(reference, withWeak)
+            assertTrue(decoder.lastWeak.all { it.confidence >= 0.10f && it.confidence < 0.25f })
+        }
+    }
 }

@@ -122,6 +122,22 @@ class AnalysisPipeline(
     /** Vrai tant que le modèle lit le tenseur d'entrée : on ne le réécrit pas avant la fin de l'analyse. */
     private val busy = AtomicBoolean(false)
 
+    // Instrumentation (journal de diagnostic) : latence capture → fin du cerveau, et plus grand écart entre deux images analysées.
+    private val latencyLock = Any()
+    private val latenciesMs = ArrayList<Long>()
+    private var maxGapMs = 0L
+    private var lastAnalysedCaptureUs = 0L
+
+    /** Rend puis remet à zéro les mesures depuis le dernier appel : nombre d'analyses, latence p50 et p95 (ms), écart maximal (ms). */
+    fun takeTimingStats(): LongArray = synchronized(latencyLock) {
+        val sorted = latenciesMs.sorted()
+        fun pct(p: Double) = if (sorted.isEmpty()) -1L else sorted[((sorted.size - 1) * p).toInt()]
+        val r = longArrayOf(sorted.size.toLong(), pct(0.5), pct(0.95), maxGapMs)
+        latenciesMs.clear()
+        maxGapMs = 0L
+        r
+    }
+
     private val letterbox = Letterbox(WIDTH, HEIGHT, OnnxPersonDetector.MODEL_WIDTH, OnnxPersonDetector.MODEL_HEIGHT)
     private val converter = YuvToTensor().also { c ->
         c.tenBit = tenBit
@@ -241,11 +257,13 @@ class AnalysisPipeline(
                 clock.add(timestampUs, encoded)
                 clockOffsetUs = clock.offsetUs
             }
+            val receivedUs = com.surfcam.app.data.engine.Diag.nowUs()
             converter.markerColor = markerColor
             converter.convert(image, input, letterbox)
+            val convertedUs = com.surfcam.app.data.engine.Diag.nowUs()
             if (received == 1) com.surfcam.app.data.engine.Trail.mark("première conversion faite")
             busy.set(true)
-            inferenceHandler.post { analyse(timestampUs) }
+            inferenceHandler.post { analyse(timestampUs, receivedUs, convertedUs) }
         } catch (t: Throwable) {
             fail("conversion de l'image", t)
         } finally {
@@ -254,12 +272,15 @@ class AnalysisPipeline(
     }
 
     /** Fil d'analyse : modèle, suivi, détection de vague, clips. Libère le tenseur à la fin. */
-    private fun analyse(timestampUs: Long) {
+    private fun analyse(timestampUs: Long, receivedUs: Long = 0L, convertedUs: Long = 0L) {
         try {
             val model = detector ?: return
             val started = SystemClock.elapsedRealtime()
+            val inferStartUs = com.surfcam.app.data.engine.Diag.nowUs()
+            var inferEndUs = 0L
             val detections = try {
                 val found = model.detect(input, letterbox, timestampUs)
+                inferEndUs = com.surfcam.app.data.engine.Diag.nowUs()
                 val marker = markerColor
                 if (marker == null) found else found.map {
                     val (hits, total) = converter.markerPixels(it.box, marker)
@@ -275,6 +296,7 @@ class AnalysisPipeline(
             val b = brain
             if (b != null) {
                 analyseWithBrain(b, detections, timestampUs, started)
+                diagFrame(model, timestampUs, receivedUs, convertedUs, inferStartUs, inferEndUs, detections.size)
                 return
             }
             val tracks = tracker.update(detections, timestampUs)
@@ -381,6 +403,9 @@ class AnalysisPipeline(
         val decisionUs = SystemClock.elapsedRealtimeNanos() / 1_000
         val nowHeading = headingAt?.invoke(decisionUs) ?: heading
         val out = b.onFrame(frame, nowHeading, decisionUs)
+        lastDecisionUs = decisionUs
+        lastBrainDoneUs = com.surfcam.app.data.engine.Diag.nowUs()
+        lastHfov = hfov
         out.rideEvent?.let { e ->
             val text = when (e) {
                 is com.surfcam.core.ride.RideEvent.Started -> "départ piste #${e.trackId} : vitesse %.1f corps/s, rapport h/l %.2f".format(e.triggerSpeed, e.triggerAspect)
@@ -449,6 +474,36 @@ class AnalysisPipeline(
      * Pendant une vague, garde la vignette où le surfeur est le plus grand : un carré centré sur lui, découpé dans l'image
      * d'analyse (celle que le modèle vient de recevoir). Sert à reconnaître à l'œil qui a pris la vague, après la session.
      */
+    private var lastDecisionUs = 0L
+    private var lastBrainDoneUs = 0L
+    private var lastHfov = 0.0
+
+    /** Journal de diagnostic : horodatage de chaque étape de l'image, provenance, recadrage, boîtes peu sûres. Ne décide de rien. */
+    private fun diagFrame(model: OnnxPersonDetector, captureUs: Long, receivedUs: Long, convertedUs: Long, inferStartUs: Long, inferEndUs: Long, strong: Int) {
+        val doneUs = lastBrainDoneUs
+        synchronized(latencyLock) {
+            if (doneUs > 0) latenciesMs += (doneUs - captureUs) / 1_000
+            if (lastAnalysedCaptureUs > 0) maxGapMs = maxOf(maxGapMs, (captureUs - lastAnalysedCaptureUs) / 1_000)
+            lastAnalysedCaptureUs = captureUs
+        }
+        if (!com.surfcam.app.data.engine.Diag.on) return
+        val weak = model.lastWeak
+        val crop = converter.crop?.let { "${it.left},${it.top},${it.right},${it.bottom}" } ?: "-"
+        val source = if (wideSource != null) "LARGE" else "TELE"
+        com.surfcam.app.data.engine.Diag.line(
+            "I;$captureUs;$receivedUs;$convertedUs;$inferStartUs;$inferEndUs;$lastDecisionUs;$doneUs;$source;$crop;" +
+                "${com.surfcam.app.data.engine.Diag.f(lastHfov, 4)};$strong;${weak.size}",
+        )
+        if (weak.isNotEmpty()) {
+            com.surfcam.app.data.engine.Diag.line(
+                "W;$captureUs;" + weak.joinToString("|") { d ->
+                    val b = d.box
+                    "${b.left.toInt()},${b.top.toInt()},${b.right.toInt()},${b.bottom.toInt()},${com.surfcam.app.data.engine.Diag.f(d.confidence, 2)}"
+                },
+            )
+        }
+    }
+
     private fun keepSilhouette(box: OverlayBox) {
         val h = box.bottom - box.top
         if (h <= rideSilhouetteHeight) return

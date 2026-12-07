@@ -75,12 +75,29 @@ class ReplayJournalTest {
         val orders = HashMap<String, Pair<Int, Double>>()
         val ridesCsv = System.getenv("SURFCAM_RIDES_CSV")?.let { File(it).printWriter() }
         ridesCsv?.println("debut;fin;piste;gardee;duree;trajet;net;debout;vmed;corps_deg;haut_avant;haut_max;ratio_haut;aspect_med;aspect_max;delev;debout_vu;ratio_assis;raison")
+        // Trace complète du cerveau, image par image (parité du rejeu : pistes, décisions, ordres, clips).
+        val trace = System.getenv("SURFCAM_TRACE")?.let { File(it).printWriter() }
+        // Traces d'association du pisteur (instrumentation) : le crochet est branché pendant le rejeu, ce qui vérifie aussi qu'il
+        // ne change aucune décision (la trace du cerveau doit rester identique à celle obtenue sans lui).
+        val trackerDiag = System.getenv("SURFCAM_TRACKER_DIAG")?.let { File(it).printWriter() }
+        trackerDiag?.let { w -> brain.tracker.diagnostics = { d -> w.println(d) } }
         File(path!!).bufferedReader().use { r ->
             for (e in FrameJournal.read(r)) {
                 if (e !is FrameJournal.Entry.FrameEntry) continue
                 val f = fix(e.frame)
                 frames++
                 val out = brain.onFrame(f)
+                trace?.let { tw ->
+                    val c = out.command
+                    val o = c.gimbalOrder
+                    tw.println(
+                        listOf(
+                            f.timeUs, c.state, if (o == null) "-" else String.format(java.util.Locale.ROOT, "%.6f/%d/%d", o.deltaDeg, o.durationUs, o.startUs),
+                            String.format(java.util.Locale.ROOT, "%.4f", c.zoom), c.targetTrackId, out.ridingTrackId, out.rideEvent, out.clipActions, c.note,
+                            out.tracks.sortedBy { it.id }.joinToString(" ") { t -> String.format(java.util.Locale.ROOT, "%d:%.6f:%.6f:%d", t.id, t.azimuthDeg, t.elevationDeg, t.hits) },
+                        ).joinToString(";"),
+                    )
+                }
                 out.command.gimbalOrder?.let { o ->
                     val k = out.command.note.replace(Regex("#\\d+"), "#").substringBefore(" : ").substringBefore(" près").substringBefore(",")
                     val (n, d) = orders[k] ?: (0 to 0.0)
@@ -149,6 +166,8 @@ class ReplayJournalTest {
             }
         }
         ridesCsv?.close()
+        trace?.close()
+        trackerDiag?.close()
         println("== rejeu : $frames images, ${stats.size} pistes")
         println("== ordres au gimbal (cerveau rejoué, sur la trajectoire réelle de la caméra) : ${orders.values.sumOf { it.first }}")
         orders.entries.sortedByDescending { it.value.first }.forEach { println("   ${it.value.first} ordres, %.0f° au total : ${it.key}".format(it.value.second)) }
