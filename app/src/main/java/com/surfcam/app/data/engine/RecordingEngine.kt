@@ -429,7 +429,8 @@ class RecordingEngine(private val context: Context) {
     /** Démarre un clip : les [CaptureConfig.PRE_ROLL_SEC] dernières secondes sont reprises du tampon. */
     @Synchronized
     fun startClip() {
-        val started = recorder?.start(CaptureConfig.PRE_ROLL_SEC, clipsSaved + 1) == true
+        val started = recorder?.start(CaptureConfig.PRE_ROLL_SEC, waveCounter + 1) == true
+        if (started) waveCounter++
         if (started) {
             clipStartPtsUs = recorder?.lastStartPtsUs ?: -1L
             currentClipAuto = false
@@ -540,7 +541,10 @@ class RecordingEngine(private val context: Context) {
             override fun onClipAction(action: ClipAction) {
                 SessionLog.ev("clip", "décision auto : ${action::class.simpleName}")
                 when (action) {
-                    is ClipAction.Start -> if (clips.startFrom(action.fromUs, clipsSaved + 1)) {
+                    // Numéro pris au démarrage (et non « clips sauvegardés + 1 ») : le 07/12, une vague qui démarrait pendant l'enregistrement
+                    // de la précédente prenait le même numéro, donc le même nom, et l'export vers le Drive sautait la seconde.
+                    is ClipAction.Start -> if (clips.startFrom(action.fromUs, waveCounter + 1)) {
+                        waveCounter++
                         clipStartPtsUs = clips.lastStartPtsUs
                         currentClipAuto = true
                         synchronized(rideStats) { rideStats.clear() }
