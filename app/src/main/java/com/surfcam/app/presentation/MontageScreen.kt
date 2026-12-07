@@ -66,6 +66,8 @@ fun MontageScreen(
     montageId: String,
     waves: List<LibraryVideo>,
     onPreview: (List<LibraryVideo>) -> Unit,
+    /** Lire une seule vague (toucher la vignette ou le titre) ; on peut ensuite glisser vers les autres. */
+    onPlay: (all: List<LibraryVideo>, start: LibraryVideo) -> Unit = { _, v -> onPreview(listOf(v)) },
     onExported: (String) -> Unit,
     onBack: () -> Unit,
 ) {
@@ -172,10 +174,8 @@ fun MontageScreen(
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(14.dp))
                                 .background(MaterialTheme.colorScheme.surfaceVariant)
-                                .clickable {
-                                    if (on) included.remove(video.name) else included.add(video.name)
-                                    persist()
-                                }
+                                // Toucher la vague la lit ; seul l'interrupteur la retire ou la remet dans le film.
+                                .clickable { onPlay(ordered, video) }
                                 .padding(8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -192,6 +192,7 @@ fun MontageScreen(
                                 thumbnail?.let {
                                     androidx.compose.foundation.Image(it.asImageBitmap(), null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                                 }
+                                Text("▶", color = Color.White, fontSize = 18.sp, modifier = Modifier.align(Alignment.Center))
                             }
                             Column(Modifier.weight(1f)) {
                                 Text(

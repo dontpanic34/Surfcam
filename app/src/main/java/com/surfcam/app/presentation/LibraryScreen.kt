@@ -314,6 +314,7 @@ fun LibraryScreen(library: VideoLibrary, learning: LearningRepository, sessionRu
             montageId = activeMontage.id,
             waves = waves,
             onPreview = { list -> request = PlayRequest(list.map { it.key }, list.first().key, autoAdvance = true) },
+            onPlay = { list, v -> request = PlayRequest(list.map { it.key }, v.key) },
             onExported = { message = it; scope.launch { videos = withContext(Dispatchers.IO) { library.list() } } },
             onBack = { montage = null },
         )
