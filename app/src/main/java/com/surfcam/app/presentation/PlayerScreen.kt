@@ -898,9 +898,15 @@ private fun JudgeButton(text: String, selected: Boolean, color: Color, onClick: 
 
 /** Ouvre le partage Android pour le clip : messagerie, réseaux, Drive… */
 internal fun shareVideo(context: android.content.Context, video: LibraryVideo) {
+    // Le fichier part sous le nom du surfeur (« Dorian vague 2 12h36 07-12.mp4 ») quand on sait qui surfe.
+    val uri = try {
+        com.surfcam.app.data.library.ShareNames.shareUri(context, video, com.surfcam.app.data.library.VideoLibrary(context).list())
+    } catch (_: Exception) {
+        video.uri
+    }
     val send = android.content.Intent(android.content.Intent.ACTION_SEND)
         .setType("video/mp4")
-        .putExtra(android.content.Intent.EXTRA_STREAM, video.uri)
+        .putExtra(android.content.Intent.EXTRA_STREAM, uri)
         .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
     context.startActivity(android.content.Intent.createChooser(send, "Partager le clip").addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
 }

@@ -165,7 +165,10 @@ fun MontageScreen(
                         onClick = {
                             val send = android.content.Intent(android.content.Intent.ACTION_SEND_MULTIPLE).apply {
                                 type = "video/mp4"
-                                putParcelableArrayListExtra(android.content.Intent.EXTRA_STREAM, ArrayList(chosen.map { it.uri }))
+                                putParcelableArrayListExtra(android.content.Intent.EXTRA_STREAM, ArrayList(run {
+                                    val day = try { library.list() } catch (_: Exception) { emptyList() }
+                                    chosen.map { com.surfcam.app.data.library.ShareNames.shareUri(context, it, day) }
+                                }))
                                 putExtra(android.content.Intent.EXTRA_SUBJECT, "SurfCam : $title")
                                 addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
                             }

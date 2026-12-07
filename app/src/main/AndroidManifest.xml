@@ -42,5 +42,11 @@
             android:name=".service.OfflineAnalysisService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
+        <!-- Partage d'un clip sous le nom du surfeur, sans copie (voir ShareNames). -->
+        <provider
+            android:name=".data.library.NamedShareProvider"
+            android:authorities="${applicationId}.partage"
+            android:exported="false"
+            android:grantUriPermissions="true" />
     </application>
 </manifest>
