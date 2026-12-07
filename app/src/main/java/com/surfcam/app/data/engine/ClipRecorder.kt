@@ -45,6 +45,10 @@ class ClipRecorder(
     /** Instant (horloge de la vidéo) de la première image du dernier clip démarré. */
     @Volatile
     var lastStartPtsUs = -1L
+
+    /** Horodatage de la dernière image écrite dans le clip en cours (ou le dernier terminé). */
+    @Volatile
+    var lastEndPtsUs = -1L
         private set
 
     // Touché uniquement depuis le thread de l'exécuteur.
@@ -99,6 +103,7 @@ class ClipRecorder(
         if (snapshot.isEmpty()) return false
         lastPreRollSec = (newest - snapshot.first().ptsUs) / 1_000_000f
         lastStartPtsUs = snapshot.first().ptsUs
+        lastEndPtsUs = snapshot.last().ptsUs
         // Heure réelle du début du clip : maintenant, moins ce que le tampon remonte dans le passé.
         val startedAtMs = System.currentTimeMillis() - ((newest - snapshot.first().ptsUs) / 1_000L)
         val baseName = VideoNaming.clipName(startedAtMs, waveNumber)
@@ -126,7 +131,7 @@ class ClipRecorder(
         if (!active) return
         executor.execute {
             try {
-                if (sample.ptsUs > holdFromPtsUs) held.add(sample) else writer?.write(sample)
+                if (sample.ptsUs > holdFromPtsUs) held.add(sample) else writer?.write(sample)?.also { lastEndPtsUs = sample.ptsUs }
             } catch (e: Exception) {
                 SessionLog.ev("stockage", "écriture du clip interrompue sur ${target.volume} : ${e.javaClass.simpleName} ${e.message}")
                 abort("Écriture du clip interrompue : ${e.message}")

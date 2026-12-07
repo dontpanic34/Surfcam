@@ -28,6 +28,10 @@ class SessionRecorder(
     @Volatile
     var format: MediaFormat? = null
 
+    /** Nom de la partie 01 et horodatage de sa première image : origine de l'index des vagues de la session. */
+    @Volatile
+    var firstPart: Pair<String, Long>? = null
+
     // Touchés uniquement depuis le thread de l'exécuteur.
     private var writer: ClipWriter? = null
     private var segmentStartUs = -1L
@@ -72,6 +76,7 @@ class SessionRecorder(
                 // Horodatage caméra de la première image : base commune pour caler le film principal et le témoin large.
                 SessionLog.ev("segment", "$partName commence à l'horodatage ${sample.ptsUs} µs")
                 segmentStartUs = sample.ptsUs
+                if (parts == 1) firstPart = partName to sample.ptsUs
                 retries = 0
                 onEvent(parts, null)
             }

@@ -152,6 +152,15 @@ class RecordingEngine(private val context: Context) {
     private var sampleCount = 0L
     private var desiredZoom = 1f
     private var clipsSaved = 0
+    private val sessionIndex by lazy { com.surfcam.app.data.library.SessionIndexStore(context) }
+
+    /** Note la position exacte du clip qui vient de se terminer dans le film complet de la session (pour la revue). */
+    private fun indexClip(name: String, kind: com.surfcam.app.domain.library.IndexEntry.Kind) {
+        val (part, originUs) = session?.firstPart ?: return
+        val r = recorder ?: return
+        if (r.lastStartPtsUs < 0 || r.lastEndPtsUs < r.lastStartPtsUs) return
+        sessionIndex.append(part, com.surfcam.app.domain.library.IndexEntry(name.removeSuffix(".mp4"), (r.lastStartPtsUs - originUs) / 1000, (r.lastEndPtsUs - originUs) / 1000, kind))
+    }
     private var waveCounter = 0
     private var currentClipAuto = false
     private val rideStats = mutableListOf<RideStats>()
@@ -520,7 +529,7 @@ class RecordingEngine(private val context: Context) {
         val buffer = EncodedRingBuffer(config.bufferWindowSec * 1_000_000L)
         // Caméra arrière : le sens du fichier dépend de l'orientation du capteur et de celle de l'écran.
         val hint = (probe.sensorOrientation - rotationDegrees + 360) % 360
-        val clips = ClipRecorder(context, buffer, hint, storage, { saved, error -> onClipResult(saved, error) }, { kept -> analysis?.takeRideSilhouette()?.let { myWaves.saveSilhouette(kept.name, it) }; pendingRejectStats?.let { learning.recordRejected(kept.name, it) }; pendingRejectStats = null; SessionLog.clipSaved(context, kept.name, kept.durationSec); SessionLog.ev("clip", "rejeté (fausse alerte) mais gardé dans « Vagues rejetées » : ${kept.name} (%.1f s, ${kept.sizeBytes / (1024 * 1024)} Mo) sur ${storage.labelOf(storage.volume)}".format(kept.durationSec)) })
+        val clips = ClipRecorder(context, buffer, hint, storage, { saved, error -> onClipResult(saved, error) }, { kept -> indexClip(kept.name, com.surfcam.app.domain.library.IndexEntry.Kind.REJECTED); analysis?.takeRideSilhouette()?.let { myWaves.saveSilhouette(kept.name, it) }; pendingRejectStats?.let { learning.recordRejected(kept.name, it) }; pendingRejectStats = null; SessionLog.clipSaved(context, kept.name, kept.durationSec); SessionLog.ev("clip", "rejeté (fausse alerte) mais gardé dans « Vagues rejetées » : ${kept.name} (%.1f s, ${kept.sizeBytes / (1024 * 1024)} Mo) sur ${storage.labelOf(storage.volume)}".format(kept.durationSec)) })
         ring = buffer
         recorder = clips
         sampleCount = 0
@@ -851,6 +860,7 @@ class RecordingEngine(private val context: Context) {
         SessionLog.ev("clip", if (saved != null) "enregistré : ${saved.name} (%.1f s, ${saved.sizeBytes / (1024 * 1024)} Mo) sur ${storage.labelOf(storage.volume)}".format(saved.durationSec) else if (error != null) "échec : $error" else "clip rejeté (fausse alerte)")
         if (saved != null) sessionGravity?.rollDeg?.let { SessionLog.ev("niveau", "horizon à la fin du clip ${saved.name} : %+.1f°".format(it)) }
         if (saved != null) clipsSaved++
+        if (saved != null) indexClip(saved.name, com.surfcam.app.domain.library.IndexEntry.Kind.KEPT)
         if (saved != null) analysis?.takeRideSilhouette()?.let { myWaves.saveSilhouette(saved.name, it) }
         // Un clip automatique réussi est mémorisé avec ses caractéristiques : l'utilisateur pourra le juger.
         val stats = synchronized(rideStats) { rideStats.firstOrNull().also { rideStats.clear() } }

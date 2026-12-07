@@ -156,6 +156,8 @@ fun LibraryScreen(library: VideoLibrary, learning: LearningRepository, sessionRu
     var feedback by remember { mutableStateOf<Map<String, FeedbackRecord>>(emptyMap()) }
     var request by remember { mutableStateOf<PlayRequest?>(null) }
     var montage by remember { mutableStateOf<MontageRequest?>(null) }
+    // Session ouverte en revue (heure de début), voir SessionReviewScreen.
+    var review by remember { mutableStateOf<Long?>(null) }
     val paths = remember { PathStore(context) }
     val statsStore = remember { SessionStatsStore(context) }
     var sessionStats by remember { mutableStateOf<List<SessionStats>>(emptyList()) }
@@ -248,6 +250,44 @@ fun LibraryScreen(library: VideoLibrary, learning: LearningRepository, sessionRu
         return
     }
 
+    val reviewGroup = review?.let { r -> grouping.sessions.firstOrNull { it.startMs == r } }
+    if (reviewGroup != null) {
+        val parts = reviewGroup.parts.sortedBy { it.partNumber }.mapNotNull { byKey[it.key] }
+        if (parts.isNotEmpty()) {
+            SessionReviewScreen(
+                title = "Session ${clock(reviewGroup.startMs)} → ${clock(reviewGroup.endMs)}",
+                parts = parts,
+                sessionStartMs = reviewGroup.startMs,
+                fallback = { _, rejected ->
+                    // Session sans index ni rapport : positions d'après les noms (à la minute près).
+                    reviewGroup.waves.mapNotNull { w ->
+                        byKey[w.key]?.let { v ->
+                            val at = reviewGroup.offsetOf(w)
+                            com.surfcam.app.domain.library.IndexEntry(v.name.removeSuffix(".mp4"), at, at + w.durationMs, com.surfcam.app.domain.library.IndexEntry.Kind.KEPT)
+                        }
+                    } + rejected.mapNotNull { v ->
+                        val t = VideoNaming.rejectStart(v.name)?.toInstant()?.toEpochMilli() ?: return@mapNotNull null
+                        if (t < reviewGroup.startMs || t > reviewGroup.endMs) return@mapNotNull null
+                        val at = t - reviewGroup.startMs
+                        com.surfcam.app.domain.library.IndexEntry(v.name.removeSuffix(".mp4"), at, at + v.durationMs, com.surfcam.app.domain.library.IndexEntry.Kind.REJECTED)
+                    }
+                },
+                onMontage = { title, list ->
+                    scope.launch {
+                        videos = withContext(Dispatchers.IO) { library.list() }
+                        montage = MontageRequest("revue-${reviewGroup.startMs}-${title.hashCode()}", title, list.map { it.key })
+                    }
+                },
+                onBack = {
+                    review = null
+                    scope.launch { videos = withContext(Dispatchers.IO) { library.list() } }
+                },
+            )
+            return
+        }
+        review = null
+    }
+
     // Toutes les vagues (chapitres de session ou vagues seules), les films de vagues et les sessions.
     val sessionOfWave = HashMap<String, String>()
     grouping.sessions.forEach { g -> g.waves.forEach { sessionOfWave[it.key] = clock(g.startMs) } }
@@ -309,6 +349,10 @@ fun LibraryScreen(library: VideoLibrary, learning: LearningRepository, sessionRu
             },
             onPlayWave = { w -> request = PlayRequest(waveVideos.map { it.key }, w.key) },
             onPlay = {
+                if (partVideos.isNotEmpty()) {
+                    review = group.startMs
+                    return@SessionCard
+                }
                 val chapters = group.waves.map { group.offsetOf(it) }
                 request = if (filmVideo != null) {
                     PlayRequest(listOf(filmVideo.key), filmVideo.key, chapters = chapters)
@@ -850,7 +894,7 @@ private fun SessionCard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Button(onClick = onPlay, enabled = cover != null) { Text("Lire") }
+                Button(onClick = onPlay, enabled = cover != null) { Text(if (parts.isNotEmpty()) "Revoir la session" else "Lire") }
                 if (film == null && parts.size >= 2) {
                     OutlinedButton(onClick = onAssemble) { Text("Assembler en un film", fontSize = 13.sp) }
                 }

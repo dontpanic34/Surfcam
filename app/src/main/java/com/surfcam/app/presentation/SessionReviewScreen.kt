@@ -1,0 +1,479 @@
+package com.surfcam.app.presentation
+
+import android.view.TextureView
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.common.MediaItem
+import androidx.media3.exoplayer.ExoPlayer
+import com.surfcam.app.data.library.ClipCutter
+import com.surfcam.app.data.library.LibraryVideo
+import com.surfcam.app.data.library.MyWaves
+import com.surfcam.app.data.library.SessionIndexStore
+import com.surfcam.app.data.library.SessionPart
+import com.surfcam.app.data.library.VideoLibrary
+import com.surfcam.app.domain.library.IndexEntry
+import com.surfcam.app.domain.naming.VideoNaming
+import com.surfcam.app.presentation.theme.SurfColors
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/** Une vague de la session, telle que la revue l'affiche. */
+private data class ReviewWave(val entry: IndexEntry, val video: LibraryVideo)
+
+private class ReviewData(val parts: List<SessionPart>, val waves: List<ReviewWave>, val exact: Boolean)
+
+private val KeptColor = Color(0xFF46D39A)
+private val RejectedColor = Color(0xFFFFA24D)
+private val AddedColor = Color(0xFF6FB7FF)
+
+private fun colorOf(kind: IndexEntry.Kind) = when (kind) {
+    IndexEntry.Kind.KEPT -> KeptColor
+    IndexEntry.Kind.REJECTED -> RejectedColor
+    IndexEntry.Kind.ADDED -> AddedColor
+}
+
+/**
+ * Revue d'une session, après le surf : le film complet (les morceaux de 2 minutes enchaînés, sans assemblage) avec, sur la
+ * barre de lecture, un trait par vague — vert gardée par l'appli, orange vue puis rejetée, bleu ajoutée à la main. On voit
+ * d'un coup d'œil si une vague manque, on l'ajoute là où elle est, on corrige les erreurs, on dit qui surfe, et on fait le
+ * film d'un surfeur.
+ *
+ * @param parts les morceaux de la session, dans l'ordre
+ * @param sessionStartMs heure de début de la session (pour nommer les vagues ajoutées)
+ * @param fallback vagues et rejets à placer d'après leur nom (à la minute près) si la session n'a ni index ni rapport
+ */
+@Composable
+fun SessionReviewScreen(
+    title: String,
+    parts: List<LibraryVideo>,
+    sessionStartMs: Long,
+    fallback: (all: List<LibraryVideo>, rejected: List<LibraryVideo>) -> List<IndexEntry>,
+    onMontage: (title: String, waves: List<LibraryVideo>) -> Unit,
+    onBack: () -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val library = remember { VideoLibrary(context) }
+    val index = remember { SessionIndexStore(context) }
+    val myWaves = remember { MyWaves(context) }
+    val firstPart = parts.first().name.removeSuffix(".mp4")
+    BackHandler(onBack = onBack)
+
+    var reload by remember { mutableIntStateOf(0) }
+    val data by produceState<ReviewData?>(null, reload) {
+        value = withContext(Dispatchers.IO) {
+            val measured = ClipCutter(context).measure(parts.map { it.uri }, parts.map { it.durationMs })
+            val all = library.list()
+            val rejected = library.listRejected()
+            val byName = (all + rejected).associateBy { it.name.removeSuffix(".mp4") }
+            val stored = index.read(firstPart)
+            val entries = stored ?: fallback(all, rejected)
+            val waves = entries.mapNotNull { e -> byName[e.name]?.let { ReviewWave(e, it) } }.sortedBy { it.entry.startMs }
+            ReviewData(measured, waves, stored != null)
+        }
+    }
+
+    val player = remember { ExoPlayer.Builder(context).build() }
+    DisposableEffect(Unit) { onDispose { player.release() } }
+    LaunchedEffect(parts.map { it.key }) {
+        player.setMediaItems(parts.map { MediaItem.fromUri(it.uri) })
+        player.prepare()
+        player.playWhenReady = false
+    }
+
+    val prefix = remember(data) {
+        val d = data?.parts ?: emptyList()
+        LongArray(d.size + 1).also { a -> d.forEachIndexed { i, p -> a[i + 1] = a[i] + p.durationUs / 1000 } }
+    }
+    val totalMs = prefix.lastOrNull() ?: 0L
+    var positionMs by remember { mutableLongStateOf(0L) }
+    var playing by remember { mutableStateOf(false) }
+    var speed by remember { mutableStateOf(1f) }
+    LaunchedEffect(player) {
+        while (true) {
+            val i = player.currentMediaItemIndex
+            if (i in 0 until prefix.size - 1) positionMs = prefix[i] + player.currentPosition.coerceAtLeast(0)
+            playing = player.isPlaying
+            delay(100)
+        }
+    }
+
+    fun seek(ms: Long) {
+        if (prefix.size < 2) return
+        val t = ms.coerceIn(0, (totalMs - 1).coerceAtLeast(0))
+        var i = 0
+        while (i < prefix.size - 2 && t >= prefix[i + 1]) i++
+        player.seekTo(i, t - prefix[i])
+        positionMs = t
+    }
+
+    var message by remember { mutableStateOf<String?>(null) }
+    var adding by remember { mutableStateOf<Pair<Long, Long>?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var whoFor by remember { mutableStateOf<ReviewWave?>(null) }
+    var names by remember { mutableStateOf(myWaves.names()) }
+    var surferVersion by remember { mutableIntStateOf(0) }
+
+    val waves = data?.waves ?: emptyList()
+    val current = waves.firstOrNull { positionMs in it.entry.startMs..it.entry.endMs }
+
+    fun setKind(w: ReviewWave, keep: Boolean) {
+        busy = true
+        scope.launch {
+            val newName = withContext(Dispatchers.IO) {
+                if (keep) library.promoteRejected(w.video) else library.demoteToReject(w.video)
+            }
+            if (newName != null) {
+                val kind = if (keep) IndexEntry.Kind.KEPT else IndexEntry.Kind.REJECTED
+                withContext(Dispatchers.IO) {
+                    index.update(firstPart, w.entry.name, newName, kind)
+                    myWaves.rename(w.video.name.removeSuffix(".mp4"), newName)
+                }
+                message = if (keep) "Gardée comme vague : $newName" else "Rangée dans « Vagues rejetées » (rien n'est supprimé)."
+            } else {
+                message = "Impossible de changer cette vague."
+            }
+            busy = false
+            reload++
+        }
+    }
+
+    fun saveAdded(startMs: Long, endMs: Long) {
+        val d = data ?: return
+        busy = true
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                val taken = library.list().map { it.name.removeSuffix(".mp4") }.toSet()
+                var n = 1
+                while (VideoNaming.clipName(sessionStartMs + startMs, n) in taken) n++
+                val name = VideoNaming.clipName(sessionStartMs + startMs, n)
+                val error = ClipCutter(context).cut(d.parts, startMs * 1000, endMs * 1000, "$name.mp4")
+                if (error == null) index.append(firstPart, IndexEntry(name, startMs, endMs, IndexEntry.Kind.ADDED))
+                error to name
+            }
+            busy = false
+            adding = null
+            message = result.first?.let { "Ajout impossible : $it" } ?: "Vague ajoutée : ${result.second}"
+            reload++
+        }
+    }
+
+    Surface(color = SurfColors.Night, modifier = Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
+            // En-tête : retour, titre, bilan.
+            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = onBack) { Text("‹ Retour", color = SurfColors.Aqua) }
+                Column(Modifier.weight(1f)) {
+                    Text(title, color = SurfColors.Foam, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                    val k = waves.count { it.entry.kind == IndexEntry.Kind.KEPT }
+                    val r = waves.count { it.entry.kind == IndexEntry.Kind.REJECTED }
+                    val a = waves.count { it.entry.kind == IndexEntry.Kind.ADDED }
+                    Text(
+                        if (data == null) "Chargement…" else "$k gardées · $r rejetées · $a ajoutées" + if (data?.exact == false) " · positions à la minute près" else "",
+                        color = SurfColors.Muted, fontSize = 12.sp,
+                    )
+                }
+            }
+
+            // Vidéo.
+            Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(Color.Black)) {
+                AndroidView(modifier = Modifier.fillMaxSize(), factory = { ctx -> TextureView(ctx).also { player.setVideoTextureView(it) } })
+                current?.let { w ->
+                    val who = remember(w.entry.name, surferVersion) { myWaves.surferOf(w.video.name) }
+                    Text(
+                        (when (w.entry.kind) { IndexEntry.Kind.KEPT -> "Vague"; IndexEntry.Kind.REJECTED -> "Rejetée"; IndexEntry.Kind.ADDED -> "Ajoutée" }) + (who?.let { " · $it" } ?: ""),
+                        color = Color.Black, fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(8.dp).clip(RoundedCornerShape(6.dp)).background(colorOf(w.entry.kind)).padding(horizontal = 8.dp, vertical = 3.dp),
+                    )
+                }
+            }
+
+            // Fil de lecture avec les vagues.
+            Timeline(totalMs, positionMs, waves, onSeek = { seek(it) }, modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp))
+            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(clockOf(sessionStartMs + positionMs), color = SurfColors.Foam, fontSize = 13.sp)
+                Text("${durationText(positionMs)} / ${durationText(totalMs)}", color = SurfColors.Muted, fontSize = 13.sp)
+            }
+
+            // Commandes.
+            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
+                SmallAction("‹ Vague") { waves.lastOrNull { it.entry.startMs < positionMs - 3000 }?.let { seek(it.entry.startMs - 1000) } }
+                SmallAction("−10 s") { seek(positionMs - 10_000) }
+                Button(onClick = { if (player.isPlaying) player.pause() else player.play() }, colors = ButtonDefaults.buttonColors(containerColor = SurfColors.Aqua)) {
+                    Text(if (playing) "Pause" else "Lire", color = SurfColors.OnAqua, fontWeight = FontWeight.Bold)
+                }
+                SmallAction("+10 s") { seek(positionMs + 10_000) }
+                SmallAction("Vague ›") { waves.firstOrNull { it.entry.startMs > positionMs + 1000 }?.let { seek(it.entry.startMs - 1000) } }
+            }
+            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Vitesse", color = SurfColors.Muted, fontSize = 12.sp)
+                listOf(1f, 2f, 4f).forEach { s ->
+                    SmallAction("×${s.toInt()}", selected = speed == s) { speed = s; player.setPlaybackSpeed(s) }
+                }
+                Spacer(Modifier.weight(1f))
+                Button(
+                    onClick = { player.pause(); adding = (positionMs - 5_000).coerceAtLeast(0) to (positionMs + 10_000).coerceAtMost(totalMs) },
+                    enabled = data != null && !busy,
+                    colors = ButtonDefaults.buttonColors(containerColor = AddedColor),
+                ) { Text("+ Vague ici", color = Color.Black, fontWeight = FontWeight.Bold) }
+            }
+            message?.let { Text(it, color = SurfColors.Warn, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) }
+
+            // Liste des vagues, puis les films par surfeur.
+            LazyColumn(Modifier.fillMaxWidth().weight(1f).padding(top = 4.dp)) {
+                items(waves, key = { it.entry.name }) { w ->
+                    val who = remember(w.entry.name, surferVersion) { myWaves.surferOf(w.video.name) }
+                    WaveRow(
+                        w = w,
+                        number = waves.indexOf(w) + 1,
+                        clock = clockOf(sessionStartMs + w.entry.startMs),
+                        who = who,
+                        thumb = { myWaves.silhouette(w.video.name) ?: library.thumbnail(w.video, 160, 90) },
+                        playingNow = current == w,
+                        onPlay = { seek(w.entry.startMs - 1000); player.play() },
+                        onWho = { whoFor = w },
+                        onToggle = { setKind(w, keep = w.entry.kind == IndexEntry.Kind.REJECTED) },
+                        enabled = !busy,
+                    )
+                }
+                item {
+                    val good = waves.filter { it.entry.kind != IndexEntry.Kind.REJECTED }
+                    val bySurfer = good.groupBy { myWaves.surferOf(it.video.name) }.filterKeys { it != null }
+                    Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Films", color = SurfColors.Foam, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                        if (bySurfer.isEmpty()) Text("Touche « Qui ? » sur une vague pour dire qui surfe : tu pourras faire le film de chaque surfeur.", color = SurfColors.Muted, fontSize = 12.sp)
+                        bySurfer.forEach { (name, list) ->
+                            OutlinedButton(onClick = { onMontage("Film de $name", list.map { it.video }) }, modifier = Modifier.fillMaxWidth()) {
+                                Box(Modifier.size(10.dp).clip(CircleShape).background(surferColor(name!!)))
+                                Spacer(Modifier.width(8.dp))
+                                Text("Film de $name (${list.size} vague${if (list.size > 1) "s" else ""})", color = SurfColors.Foam)
+                            }
+                        }
+                        if (good.isNotEmpty()) {
+                            OutlinedButton(onClick = { onMontage(title, good.map { it.video }) }, modifier = Modifier.fillMaxWidth()) {
+                                Text("Film de toutes les vagues (${good.size})", color = SurfColors.Foam)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Ajout d'une vague : début 5 s avant, fin 10 s après l'endroit où l'on était ; réglable à la seconde.
+    adding?.let { (s, e) ->
+        AlertDialog(
+            onDismissRequest = { if (!busy) adding = null },
+            title = { Text("Ajouter une vague") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("De ${clockOf(sessionStartMs + s)} à ${clockOf(sessionStartMs + e)} (${(e - s) / 1000} s)")
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Début", modifier = Modifier.width(44.dp))
+                        SmallAction("−1 s") { adding = (s - 1000).coerceAtLeast(0) to e }
+                        SmallAction("+1 s") { if (s + 2000 < e) adding = (s + 1000) to e }
+                        SmallAction("Voir") { seek(s); player.play() }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Fin", modifier = Modifier.width(44.dp))
+                        SmallAction("−1 s") { if (e - 2000 > s) adding = s to (e - 1000) }
+                        SmallAction("+1 s") { adding = s to (e + 1000).coerceAtMost(totalMs) }
+                        SmallAction("Voir") { seek((e - 3000).coerceAtLeast(s)); player.play() }
+                    }
+                    if (busy) Text("Découpe en cours…", color = SurfColors.Muted)
+                }
+            },
+            confirmButton = { TextButton(enabled = !busy, onClick = { player.pause(); saveAdded(s, e) }) { Text("Enregistrer la vague") } },
+            dismissButton = { TextButton(enabled = !busy, onClick = { adding = null }) { Text("Annuler") } },
+        )
+    }
+
+    // Qui surfe cette vague ?
+    whoFor?.let { w ->
+        var newName by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { whoFor = null },
+            title = { Text("Qui surfe ?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    names.forEach { n ->
+                        Row(
+                            Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable {
+                                myWaves.setSurfer(w.video.name, n); surferVersion++; whoFor = null
+                            }.padding(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(Modifier.size(12.dp).clip(CircleShape).background(surferColor(n)))
+                            Spacer(Modifier.width(10.dp))
+                            Text(n, fontSize = 16.sp)
+                        }
+                    }
+                    androidx.compose.material3.OutlinedTextField(value = newName, onValueChange = { newName = it }, label = { Text("Nouveau prénom") }, singleLine = true)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val n = newName.trim()
+                    if (n.isNotEmpty()) {
+                        myWaves.addName(n); names = myWaves.names(); myWaves.setSurfer(w.video.name, n); surferVersion++
+                    }
+                    whoFor = null
+                }) { Text(if (newName.isBlank()) "Fermer" else "Ajouter") }
+            },
+            dismissButton = { TextButton(onClick = { myWaves.setSurfer(w.video.name, null); surferVersion++; whoFor = null }) { Text("Personne") } },
+        )
+    }
+}
+
+@Composable
+private fun Timeline(totalMs: Long, positionMs: Long, waves: List<ReviewWave>, onSeek: (Long) -> Unit, modifier: Modifier = Modifier) {
+    Canvas(
+        modifier.height(40.dp)
+            .pointerInput(totalMs) { detectTapGestures { o -> if (totalMs > 0) onSeek((o.x / size.width * totalMs).toLong()) } }
+            .pointerInput(totalMs) { detectHorizontalDragGestures { change, _ -> if (totalMs > 0) onSeek((change.position.x / size.width * totalMs).toLong()) } },
+    ) {
+        if (totalMs <= 0) return@Canvas
+        val w = size.width
+        val bandTop = 2f
+        val bandH = size.height * 0.5f
+        val trackY = size.height * 0.78f
+        drawRect(Color(0xFF26394A), topLeft = Offset(0f, trackY - 3f), size = Size(w, 6f))
+        drawRect(Color(0xFF3CC8B4), topLeft = Offset(0f, trackY - 3f), size = Size(w * positionMs / totalMs, 6f))
+        waves.forEach { v ->
+            val x0 = w * v.entry.startMs / totalMs
+            val x1 = (w * v.entry.endMs / totalMs).coerceAtLeast(x0 + 4f)
+            drawRect(colorOf(v.entry.kind), topLeft = Offset(x0, bandTop), size = Size(x1 - x0, bandH))
+        }
+        val px = w * positionMs / totalMs
+        drawRect(Color.White, topLeft = Offset(px - 1.5f, 0f), size = Size(3f, size.height))
+    }
+}
+
+@Composable
+private fun WaveRow(
+    w: ReviewWave,
+    number: Int,
+    clock: String,
+    who: String?,
+    thumb: () -> android.graphics.Bitmap?,
+    playingNow: Boolean,
+    onPlay: () -> Unit,
+    onWho: () -> Unit,
+    onToggle: () -> Unit,
+    enabled: Boolean,
+) {
+    val image by produceState<android.graphics.Bitmap?>(null, w.entry.name) { value = withContext(Dispatchers.IO) { thumb() } }
+    val color = colorOf(w.entry.kind)
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp).clip(RoundedCornerShape(10.dp))
+            .background(if (playingNow) SurfColors.Line else SurfColors.Card).clickable(onClick = onPlay).padding(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.width(5.dp).height(44.dp).clip(RoundedCornerShape(3.dp)).background(color))
+        Spacer(Modifier.width(8.dp))
+        Box(Modifier.size(56.dp).clip(RoundedCornerShape(6.dp)).background(Color.Black)) {
+            image?.let { Image(it.asImageBitmap(), null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()) }
+        }
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            Text("$number · $clock", color = SurfColors.Foam, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+            Text(
+                when (w.entry.kind) {
+                    IndexEntry.Kind.KEPT -> "Gardée par l'appli"
+                    IndexEntry.Kind.REJECTED -> "Vue puis rejetée"
+                    IndexEntry.Kind.ADDED -> "Ajoutée à la main"
+                } + " · ${(w.entry.endMs - w.entry.startMs) / 1000} s",
+                color = color, fontSize = 12.sp,
+            )
+        }
+        Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(
+                who ?: "Qui ?",
+                color = if (who != null) Color.Black else SurfColors.Foam, fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                modifier = Modifier.clip(RoundedCornerShape(12.dp)).background(who?.let { surferColor(it) } ?: SurfColors.Line)
+                    .border(1.dp, SurfColors.Line, RoundedCornerShape(12.dp)).clickable(onClick = onWho).padding(horizontal = 10.dp, vertical = 4.dp),
+            )
+            Text(
+                if (w.entry.kind == IndexEntry.Kind.REJECTED) "C'est une vague" else "Pas une vague",
+                color = SurfColors.Muted, fontSize = 12.sp,
+                modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(enabled = enabled, onClick = onToggle).padding(horizontal = 6.dp, vertical = 3.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun SmallAction(text: String, selected: Boolean = false, onClick: () -> Unit) {
+    Text(
+        text,
+        color = if (selected) SurfColors.OnAqua else SurfColors.Foam, fontSize = 13.sp,
+        modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(if (selected) SurfColors.Aqua else SurfColors.Card)
+            .clickable(onClick = onClick).padding(horizontal = 10.dp, vertical = 7.dp),
+    )
+}
+
+private fun clockOf(ms: Long): String = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.FRANCE).format(java.util.Date(ms))
+
+private fun durationText(ms: Long): String {
+    val s = ms / 1000
+    return if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s / 60 % 60, s % 60) else "%d:%02d".format(s / 60, s % 60)
+}

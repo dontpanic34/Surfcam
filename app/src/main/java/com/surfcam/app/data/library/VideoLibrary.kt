@@ -179,5 +179,23 @@ class VideoLibrary(context: Context) {
         }
     }
 
+    /** L'utilisateur dit « pas une vague » : le clip passe dans « Vagues rejetées » (rien n'est supprimé). Renvoie le nouveau nom. */
+    fun demoteToReject(video: LibraryVideo): String? {
+        val start = VideoNaming.parse(video.name)?.dateTime?.toInstant()?.toEpochMilli() ?: video.modifiedMs
+        val taken = listRejected().map { it.name.removeSuffix(".mp4") }.toSet()
+        var number = 1
+        while (VideoNaming.rejectName(start, number) in taken) number++
+        val name = VideoNaming.rejectName(start, number)
+        return try {
+            val values = ContentValues().apply {
+                put(MediaStore.Video.Media.DISPLAY_NAME, "$name.mp4")
+                put(MediaStore.Video.Media.RELATIVE_PATH, "Movies/SurfCam/Rejets")
+            }
+            if (resolver.update(video.uri, values, null, null) > 0) name else null
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     /** Les clips rejetés sont conservés automatiquement ; aucune purge n'est faite sans demande de l'utilisateur. */
 }
