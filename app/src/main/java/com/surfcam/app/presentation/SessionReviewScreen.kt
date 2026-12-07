@@ -185,6 +185,15 @@ fun SessionReviewScreen(
 
     val waves = data?.waves ?: emptyList()
     val current = waves.firstOrNull { positionMs in it.entry.startMs..it.entry.endMs }
+    /** Qui surfe chaque vague, et le numéro de la vague pour ce surfeur dans la session (« Dorian · vague 2 »). Les rejetées ne comptent pas. */
+    val surfers = remember(waves, surferVersion) { waves.associate { it.entry.name to myWaves.surferOf(it.video.name) } }
+    val surferRank = remember(surfers, waves) {
+        val count = HashMap<String, Int>()
+        waves.filter { it.entry.kind != IndexEntry.Kind.REJECTED }.mapNotNull { w ->
+            surfers[w.entry.name]?.let { name -> w.entry.name to count.merge(name, 1, Int::plus)!! }
+        }.toMap()
+    }
+    fun surferTitle(w: ReviewWave): String? = surfers[w.entry.name]?.let { name -> surferRank[w.entry.name]?.let { "$name · vague $it" } ?: name }
     /**
      * La vague à mettre en avant dans la liste : celle qu'on lit (on y entre 2 s avant son début, puisque « ‹ Vague »,
      * « Vague › » et la liste se placent juste avant), sinon la prochaine. Ainsi une ligne est toujours mise en avant
@@ -275,9 +284,8 @@ fun SessionReviewScreen(
             Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(Color.Black)) {
                 AndroidView(modifier = Modifier.fillMaxSize(), factory = { ctx -> TextureView(ctx).also { player.setVideoTextureView(it) } })
                 current?.let { w ->
-                    val who = remember(w.entry.name, surferVersion) { myWaves.surferOf(w.video.name) }
                     Text(
-                        (when (w.entry.kind) { IndexEntry.Kind.KEPT -> "Vague"; IndexEntry.Kind.REJECTED -> "Rejetée"; IndexEntry.Kind.ADDED -> "Ajoutée" }) + (who?.let { " · $it" } ?: ""),
+                        surferTitle(w) ?: (when (w.entry.kind) { IndexEntry.Kind.KEPT -> "Vague ${waves.indexOf(w) + 1}"; IndexEntry.Kind.REJECTED -> "Rejetée"; IndexEntry.Kind.ADDED -> "Ajoutée" }),
                         color = Color.Black, fontSize = 13.sp, fontWeight = FontWeight.Bold,
                         modifier = Modifier.padding(8.dp).clip(RoundedCornerShape(6.dp)).background(colorOf(w.entry.kind)).padding(horizontal = 8.dp, vertical = 3.dp),
                     )
@@ -333,8 +341,9 @@ fun SessionReviewScreen(
             }
             LazyColumn(Modifier.fillMaxWidth().weight(1f).padding(top = 4.dp), state = listState) {
                 items(waves, key = { it.entry.name }) { w ->
-                    val who = remember(w.entry.name, surferVersion) { myWaves.surferOf(w.video.name) }
+                    val who = surfers[w.entry.name]
                     WaveRow(
+                        title = surferTitle(w),
                         w = w,
                         number = waves.indexOf(w) + 1,
                         clock = clockOf(sessionStartMs + w.entry.startMs),
@@ -570,6 +579,8 @@ private fun Timeline(
 
 @Composable
 private fun WaveRow(
+    /** « Dorian · vague 2 » quand on sait qui surfe, sinon null (le titre est alors « numéro · heure »). */
+    title: String?,
     w: ReviewWave,
     number: Int,
     clock: String,
@@ -601,7 +612,7 @@ private fun WaveRow(
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("$number · $clock", color = SurfColors.Foam, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                Text(title ?: "$number · $clock", color = SurfColors.Foam, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                 if (playingNow || upNext) {
                     Spacer(Modifier.width(6.dp))
                     Text(
@@ -611,11 +622,11 @@ private fun WaveRow(
                 }
             }
             Text(
-                when (w.entry.kind) {
+                (if (title != null) "n° $number · $clock" else when (w.entry.kind) {
                     IndexEntry.Kind.KEPT -> "Gardée par l'appli"
                     IndexEntry.Kind.REJECTED -> "Vue puis rejetée"
                     IndexEntry.Kind.ADDED -> "Ajoutée à la main"
-                } + " · ${(w.entry.endMs - w.entry.startMs) / 1000} s",
+                }) + " · ${(w.entry.endMs - w.entry.startMs) / 1000} s",
                 color = color, fontSize = 12.sp,
             )
         }
