@@ -157,6 +157,54 @@ class CoreTest {
         val e = p.onRide(RideEvent.Ended(1, 10_000_000, 11_000_000, f, false, "trop courte"), 12_000_000)
         assertTrue(e.single() is ClipAction.Discard)
     }
+    @Test
+    fun dynamicZoomTightensOnTakeoffAndWidensBack() {
+        // Surveillance à ×3,5 : au calme le pilote demande ×3,5 ; un départ possible → ×5 ; 2,5 s après, retour à ×3,5.
+        val director = com.surfcam.core.director.Director(
+            com.surfcam.core.director.Subject.EVERYONE, 0.0, com.surfcam.core.director.DirectorConfig(searchZoom = 3.5),
+        )
+        val tracker = Tracker()
+        fun step(tUs: Long, candidate: Boolean): Double {
+            val f = frame(tUs, 0.0, 640.0 to 360.0)
+            val tracks = tracker.update(WorldProjection.observeAll(f), tUs)
+            director.candidateTrackId = if (candidate) tracks.first().id else null
+            return director.onFrame(f, tracks, 0.0, null, false).zoom
+        }
+        assertEquals(3.5, step(0, false), 1e-9)
+        assertEquals(5.0, step(500_000, true), 1e-9)
+        assertEquals(5.0, step(2_000_000, false), 1e-9)
+        assertEquals(3.5, step(3_500_000, false), 1e-9)
+        // Sans zoom dynamique (×5 partout), le pilote ne demande jamais autre chose que ×5.
+        val fixed = com.surfcam.core.director.Director(com.surfcam.core.director.Subject.EVERYONE, 0.0)
+        assertEquals(5.0, fixed.onFrame(frame(0, 0.0), emptyList(), 0.0, null, false).zoom, 1e-9)
+    }
+
+    @Test
+    fun dualCameraAimsTheTeleAtACandidateSeenOnlyInTheWideShot() {
+        // Double caméra : plan large de 20° qui détecte, téléobjectif de 9° qui filme. Un départ possible à 4° du centre est bien
+        // dans le plan large, mais au bord du champ filmé : le pilote doit tourner vers lui. Sans le champ du téléobjectif, il
+        // croirait le surfeur bien cadré (4° sur un champ de 20°) et ne bougerait pas.
+        val wide = CameraModel(1280, 720, 20.0)
+        fun run(film: Double?): List<GimbalOrder> {
+            val director = com.surfcam.core.director.Director(com.surfcam.core.director.Subject.EVERYONE, 0.0)
+            director.filmHfovDeg = film
+            val tracker = Tracker()
+            val x = wide.xForAzimuthOffset(4.0)
+            val orders = mutableListOf<GimbalOrder>()
+            for (i in 0..2) {
+                val t = i * 500_000L
+                val f = Frame(t, 0.0, 0.0, wide, 5.0, listOf(Detection(Box(x - 10, 340.0, x + 10, 380.0), 0.8)))
+                val tracks = tracker.update(WorldProjection.observeAll(f), t)
+                director.candidateTrackId = tracks.first().id
+                director.onFrame(f, tracks, 0.0, null, false).gimbalOrder?.let { orders += it }
+            }
+            return orders
+        }
+        val dual = run(9.0)
+        println("double caméra : ordres ${dual.map { "%+.2f° en %.2f s".format(it.deltaDeg, it.durationUs / 1e6) }}")
+        assertTrue(dual.isNotEmpty() && dual.first().deltaDeg > 0.0)
+        assertTrue(run(null).isEmpty())
+    }
 }
 
 class JournalTest {
@@ -174,4 +222,5 @@ class JournalTest {
         assertEquals(9, g.blobs[0].pixels)
         assertEquals("ordre +4,6° en 1,6 s", (entries[1] as com.surfcam.core.journal.FrameJournal.Entry.Event).text)
     }
+
 }

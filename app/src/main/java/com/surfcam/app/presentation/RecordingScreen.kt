@@ -773,6 +773,31 @@ private fun SideChip(text: String, warn: Boolean, wide: Boolean = false, onClick
  */
 @Composable
 private fun ZoomSelector(state: EngineState, engine: RecordingEngine, modifier: Modifier = Modifier) {
+    val dual = state.dualWatch
+    if (dual != null && (state.phase == Phase.RUNNING || state.phase == Phase.STARTING)) {
+        // Double caméra : le plan large détecte au zoom choisi, le téléobjectif ×5 filme en continu.
+        Text(
+            "Double caméra · large ×${"%.1f".format(dual).replace('.', ',')} détecte · ×5 filme",
+            color = SurfColors.Ok,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            modifier = modifier.clip(RoundedCornerShape(50)).background(SurfColors.Night.copy(alpha = 0.8f)).padding(horizontal = 12.dp, vertical = 4.dp),
+        )
+        return
+    }
+    val watch = state.watchZoom
+    if (watch != null && (state.phase == Phase.RUNNING || state.phase == Phase.STARTING)) {
+        // Zoom dynamique : surveillance au zoom choisi, téléobjectif ×5 dès qu'un surfeur part.
+        val tele = state.zoom >= 4.95f
+        Text(
+            if (tele) "×5 · surfeur en vue" else "Surveillance ×${"%.1f".format(watch).replace('.', ',')} · ×5 au départ",
+            color = if (tele) SurfColors.Ok else SurfColors.Foam,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            modifier = modifier.clip(RoundedCornerShape(50)).background(SurfColors.Night.copy(alpha = 0.8f)).padding(horizontal = 12.dp, vertical = 4.dp),
+        )
+        return
+    }
     if (state.lens == com.surfcam.app.data.camera.Lens.TELE) {
         // Tournage : téléobjectif fixe, aucun réglage de zoom possible.
         Text(
@@ -821,7 +846,15 @@ private fun ZoomSelector(state: EngineState, engine: RecordingEngine, modifier: 
                 modifier = Modifier.clip(RoundedCornerShape(50)).background(SurfColors.Night.copy(alpha = 0.8f)).padding(horizontal = 12.dp, vertical = 4.dp),
             )
         }
-        if (rulerVisible && maxZ > minZ) {
+        // Avant de lancer, la règle reste affichée : le zoom choisi ici est le zoom de surveillance de la session.
+        if ((rulerVisible || state.phase != Phase.RUNNING) && maxZ > minZ) {
+            val w = state.zoom.coerceIn(2f, 5f)
+            Text(
+                if (state.zoom >= 4.95f) "×5 : téléobjectif fixe pendant la session"
+                else "Plan large ×${"%.1f".format(w).replace('.', ',')} qui détecte, téléobjectif ×5 qui filme" + if (state.zoom < 1.95f) " (×2 minimum)" else "",
+                color = SurfColors.Foam, fontSize = 11.sp,
+                modifier = Modifier.clip(RoundedCornerShape(50)).background(SurfColors.Night.copy(alpha = 0.8f)).padding(horizontal = 10.dp, vertical = 3.dp),
+            )
             Text(
                 "×%.1f".format(state.zoom).replace('.', ','),
                 color = SurfColors.Warn,

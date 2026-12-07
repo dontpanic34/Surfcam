@@ -65,6 +65,10 @@ data class EngineState(
     val witnessActive: Boolean = false,
     /** Focale en pixels de l'image d'analyse à zoom ×1 : permet d'estimer la distance d'un surfeur. */
     val focalPx1x: Float = 0f,
+    /** Zoom de surveillance de la session (zoom dynamique), ou null sur le téléobjectif fixe. */
+    val watchZoom: Float? = null,
+    /** Double caméra : zoom du plan large qui détecte (le téléobjectif ×5 filme), ou null. */
+    val dualWatch: Float? = null,
     val focusMode: Camera2Source.FocusMode = Camera2Source.FocusMode.AUTO,
     /** État du suivi par gimbal (null si non utilisé pour cette session). */
     val gimbalStatus: String? = null,
@@ -155,7 +159,21 @@ class RecordingEngine(private val context: Context) {
     private var session: SessionRecorder? = null
     private var previewSurface: Surface? = null
     private var sampleCount = 0L
-    private var desiredZoom = 1f
+    // Zoom choisi à l'aperçu, retenu d'une fois sur l'autre. C'est aussi le zoom de surveillance : sous ×5, la session surveille
+    // à ce zoom et passe au téléobjectif ×5 dès qu'un surfeur part (zoom dynamique) ; à ×5, elle reste sur le téléobjectif.
+    private val zoomPrefs = context.getSharedPreferences("zoom", Context.MODE_PRIVATE)
+    private var desiredZoom = zoomPrefs.getFloat("surveillance", 5f)
+    /** Zoom de surveillance de la session en cours en zoom dynamique (une seule caméra), sinon null. */
+    @Volatile private var watchZoom: Float? = null
+    /**
+     * Double caméra : zoom du plan large (objectif principal, recadré à ce zoom) qui détecte pendant que le téléobjectif ×5 filme.
+     * Null hors double caméra.
+     */
+    @Volatile private var dualWatch: Float? = null
+    @Volatile private var wideFocalPx1x = 0f
+    @Volatile private var dualFilmHfov = 0.0
+    @Volatile private var dualWideHfov = 0.0
+    @Volatile private var lastZoomChangeMs = 0L
     private var clipsSaved = 0
     private val sessionIndex by lazy { com.surfcam.app.data.library.SessionIndexStore(context) }
 
@@ -401,9 +419,26 @@ class RecordingEngine(private val context: Context) {
     fun setZoom(ratio: Float) {
         val s = _state.value
         val clamped = ratio.coerceIn(s.minZoom, if (s.phase == Phase.PREVIEW) minOf(s.maxZoom, PREVIEW_MAX_ZOOM) else s.maxZoom)
+        if (s.phase == Phase.RUNNING || s.phase == Phase.STARTING) {
+            // Pendant une session, seul le zoom dynamique change le zoom (le zoom de surveillance se règle à l'aperçu).
+            return
+        }
         desiredZoom = clamped
+        zoomPrefs.edit().putFloat("surveillance", clamped).apply()
         _state.update { it.copy(zoom = clamped) }
         camera?.setZoom(clamped)
+    }
+
+    /** Change le zoom pendant la session (zoom dynamique), sans verrou du moteur : appelé depuis le fil d'analyse. */
+    private fun sessionZoom(ratio: Float) {
+        val s = _state.value
+        val z = ratio.coerceIn(s.minZoom, s.maxZoom)
+        if (kotlin.math.abs(z - s.zoom) < 0.05f) return
+        lastZoomChangeMs = android.os.SystemClock.elapsedRealtime()
+        _state.update { it.copy(zoom = z) }
+        camera?.setZoom(z)
+        SessionLog.ev("zoom", "zoom dynamique : ×%.1f → ×%.1f".format(s.zoom, z))
+        journalWriter?.let { w -> synchronized(w) { com.surfcam.core.journal.FrameJournal.writeEvent(w, android.os.SystemClock.elapsedRealtimeNanos() / 1_000, "zoom", "×%.1f → ×%.1f".format(s.zoom, z)) } }
     }
 
     /** Mise au point sur un point touché de l'image (0 à 1), conservée jusqu'à ce qu'on repasse en automatique. */
@@ -525,7 +560,35 @@ class RecordingEngine(private val context: Context) {
     private fun tryStart(source: Camera2Source, maxFps: Int, rotationDegrees: Int, options: SessionOptions): Boolean {
         // Toujours le téléobjectif optique, en 1080p : si le téléphone ne le donne pas, la sonde échoue et la session ne démarre
         // pas (jamais de repli silencieux sur l'objectif principal recadré).
-        val probe: CameraProbe = source.probe(maxFps, Lens.TELE, hd = true, hdr = options.hdr)
+        // Zoom dynamique si le zoom choisi à l'aperçu est sous ×5 : caméra logique (zoom continu, le téléphone passe lui-même
+        // sur le téléobjectif à ×5, sinon on l'ouvre de force). Plancher ×2 : plus large, les surfeurs sont trop petits pour la détection.
+        val watch = desiredZoom.coerceIn(MIN_WATCH_ZOOM, TELE_ZOOM)
+        val wantsWide = watch < TELE_ZOOM - 0.05f
+        // Base de l'appli : DOUBLE CAMÉRA. Le plan large (objectif principal, recadré au zoom choisi à l'aperçu) détecte ; le
+        // téléobjectif ×5 filme en continu et le gimbal le pointe sur le surfeur repéré. Aucun changement d'objectif dans le film.
+        var probe: CameraProbe = source.probe(maxFps, Lens.TELE, hd = true, hdr = options.hdr)
+        val dual = wantsWide && options.allowDual && !probe.config.tenBit && probe.widePhysicalId != null &&
+            probe.wideAnalysisSize != null && probe.wideFocalPx1x > 0f
+        // Repli si le téléphone n'offre pas les deux objectifs ensemble : une seule caméra qui surveille au zoom choisi et passe
+        // au ×5 au départ d'un surfeur (zoom dynamique).
+        val dynamic = wantsWide && !dual
+        if (dynamic) probe = source.probe(maxFps, Lens.MAIN, hd = true, hdr = options.hdr)
+        watchZoom = if (dynamic) watch.coerceIn(probe.minZoom, probe.maxZoom) else null
+        dualWatch = if (dual) watch else null
+        if (dual) {
+            wideFocalPx1x = probe.wideFocalPx1x
+            dualWideHfov = FollowController.horizontalFovDeg(probe.wideFocalPx1x * watch, CaptureConfig.ANALYSIS_WIDTH).toDouble()
+            dualFilmHfov = FollowController.horizontalFovDeg(probe.focalPx1x * probe.minZoom, CaptureConfig.ANALYSIS_WIDTH).toDouble()
+            SessionLog.ev("double", "DOUBLE CAMÉRA : plan large ×%.1f sur l'objectif ${probe.widePhysicalId} (image ${probe.wideAnalysisSize}, champ %.1f°) qui détecte · téléobjectif ${probe.physicalId} (champ %.1f°) qui filme".format(watch, dualWideHfov, dualFilmHfov))
+        } else if (wantsWide) {
+            SessionLog.ev("double", "double caméra impossible (${when {
+                !options.allowDual -> "refusée par le téléphone à l'essai précédent"
+                probe.config.tenBit -> "HDR activé"
+                probe.widePhysicalId == null -> "objectif principal séparé introuvable"
+                else -> "pas d'image YUV 16:9 assez grande sur l'objectif principal"
+            }})")
+        }
+        if (dynamic) SessionLog.ev("zoom", "ZOOM DYNAMIQUE : surveillance à ×%.1f, téléobjectif ×5 au départ d'un surfeur · objectif principal ${probe.cameraId}".format(watch))
         SessionLog.ev("objectif", "téléobjectif optique : caméra ${probe.cameraId}${probe.physicalId?.let { " (objectif physique $it)" } ?: ""} · ${probe.config.width}×${probe.config.height} à ${probe.config.fps} i/s · zoom numérique impossible (plage ×%.1f à ×%.1f)".format(probe.minZoom, probe.maxZoom))
         val config = probe.config
         _state.update { it.copy(hdrText = probe.hdrText) }
@@ -579,7 +642,7 @@ class RecordingEngine(private val context: Context) {
             }
 
             override fun onSnapshot(snapshot: AnalysisSnapshot) {
-                _state.update { it.copy(analysis = snapshot) }
+                _state.update { it.copy(analysis = if (dualWatch != null) onFilm(snapshot) else snapshot) }
                 follower?.let { f ->
                     val focal = _state.value.focalPx1x * _state.value.zoom
                     if (focal > 0f) {
@@ -619,7 +682,9 @@ class RecordingEngine(private val context: Context) {
                     follower?.executeOrder(o.deltaDeg, o.durationUs / 1e6, "${cmd.state.label} : ${cmd.note}")
                     journalWriter?.let { w -> synchronized(w) { com.surfcam.core.journal.FrameJournal.writeEvent(w, o.startUs, "ordre", "%+.2f° en %.2f s · ${cmd.state.label} · ${cmd.note}".format(o.deltaDeg, o.durationUs / 1e6)) } }
                 }
-                // Le zoom demandé par le cerveau est ignoré : la session tourne sur le téléobjectif, sans zoom possible.
+                // Zoom dynamique : le cerveau demande ×5 au départ d'un surfeur et le zoom de surveillance au pic. Sur le
+                // téléobjectif fixe, ce qu'il demande est ignoré.
+                if (watchZoom != null) sessionZoom(cmd.zoom.toFloat())
                 val note = "${cmd.state.label} · ${cmd.note}"
                 if (_state.value.followNote != note) {
                     if (cmd.state.label != lastBrainState) SessionLog.ev("pilote", note)
@@ -627,7 +692,7 @@ class RecordingEngine(private val context: Context) {
                     _state.update { it.copy(followNote = note, followTargetId = cmd.targetTrackId ?: -1) }
                 }
             }
-        }, learning.currentConfig(), config.tenBit)
+        }, learning.currentConfig(), config.tenBit, if (dual) probe.wideAnalysisSize!! to watch else null)
         pipeline?.markerColor = options.markerColor
         pipeline?.onlyMarked = options.subject == Subject.ME && options.markerColor != null
         onlyMarkedFollow = options.subject == Subject.ME && options.markerColor != null
@@ -711,10 +776,11 @@ class RecordingEngine(private val context: Context) {
                 null
             }
         } else if (options.wideWitness) {
-            SessionLog.ev("témoin", "pas d'objectif principal séparé trouvé : pas de témoin large")
+            SessionLog.ev("témoin", if (watchZoom != null) "zoom dynamique : pas de témoin large (l'objectif principal sert déjà à surveiller)" else "pas d'objectif principal séparé trouvé : pas de témoin large")
         }
 
-        val startZoom = probe.minZoom
+        val startZoom = watchZoom ?: probe.minZoom
+        lastZoomChangeMs = android.os.SystemClock.elapsedRealtime()
         _state.update {
             it.copy(
                 phase = Phase.RUNNING,
@@ -724,6 +790,9 @@ class RecordingEngine(private val context: Context) {
                 config = config,
                 maxFpsAtSize = probe.maxFpsAtSize,
                 zoom = startZoom,
+                lens = if (watchZoom != null) Lens.MAIN else Lens.TELE,
+                watchZoom = watchZoom,
+                dualWatch = dualWatch,
                 minZoom = probe.minZoom,
                 maxZoom = probe.maxZoom,
                 focalPx1x = probe.focalPx1x,
@@ -759,7 +828,12 @@ class RecordingEngine(private val context: Context) {
         horizonGivenUp = false
         sessionGravity = com.surfcam.app.data.gimbal.GravityRoll(context, displayRotationDegreesForLevel).also { it.start() }
         lastRelevelMs = android.os.SystemClock.elapsedRealtime()
-        source.open(probe, encoderSurface, previewSurface, pipeline?.surface, startZoom, witnessSurface = witnessSurface, listener = object : Camera2Source.Listener {
+        source.open(probe, encoderSurface, previewSurface, pipeline?.surface, startZoom, witnessSurface = witnessSurface, analysisOnWide = dual, listener = object : Camera2Source.Listener {
+            override fun onDualRefused(why: String) {
+                SessionLog.ev("double", "DOUBLE CAMÉRA REFUSÉE ($why) : nouvel essai sur une seule caméra (zoom dynamique)")
+                restartWithout { it.copy(allowDual = false) }
+            }
+
             override fun onLockChanged(locked: Boolean) {
                 _state.update { it.copy(locked = locked) }
             }
@@ -832,10 +906,30 @@ class RecordingEngine(private val context: Context) {
                     }, "witness-restart").start()
                     return
                 }
+                // Puis la double caméra : erreur en cours de session avec le plan large → on repart sur une seule caméra.
+                if (dual && opts != null && opts.allowDual) {
+                    SessionLog.ev("double", "erreur caméra en double caméra ($message) : nouvel essai sur une seule caméra")
+                    restartWithout { it.copy(allowDual = false) }
+                    return
+                }
                 fail(message)
             }
         })
         return true
+    }
+
+    /** Relance la session avec des options réduites (repli après un refus de la caméra), hors du fil de la caméra. */
+    private fun restartWithout(change: (SessionOptions) -> SessionOptions) {
+        val opts = lastOptions ?: return
+        val rotation = lastRotation
+        Thread({
+            synchronized(this@RecordingEngine) {
+                releaseCamera()
+                teardownPipeline()
+                _state.update { it.copy(phase = Phase.IDLE) }
+                start(rotation, change(opts))
+            }
+        }, "camera-restart").start()
     }
 
     private fun publishBufferStats(buffer: EncodedRingBuffer) {
@@ -977,6 +1071,21 @@ class RecordingEngine(private val context: Context) {
     private var lastTickLogMs = 0L
 
     /** Une ligne du rapport à chaque demi-seconde : toutes les personnes vues, la cible, le cap du gimbal ; plus un état général toutes les 10 s. */
+    /**
+     * Double caméra : les cadres sont trouvés dans le plan large, mais l'écran montre le téléobjectif, plus serré. On les ramène
+     * dans le champ du téléobjectif (même axe supposé : l'écart de quelques millimètres entre les deux objectifs ne compte pas
+     * à la distance des surfeurs). Ceux qui sortent du champ filmé ne sont pas dessinés.
+     */
+    private fun onFilm(s: AnalysisSnapshot): AnalysisSnapshot {
+        val k = (kotlin.math.tan(Math.toRadians(dualWideHfov / 2)) / kotlin.math.tan(Math.toRadians(dualFilmHfov / 2))).toFloat()
+        if (!k.isFinite() || k <= 0f) return s
+        fun m(v: Float) = 0.5f + (v - 0.5f) * k
+        return s.copy(
+            boxes = s.boxes.map { it.copy(left = m(it.left), top = m(it.top), right = m(it.right), bottom = m(it.bottom)) }
+                .filter { it.right > 0f && it.left < 1f && it.bottom > 0f && it.top < 1f },
+        )
+    }
+
     private fun logFrame(snapshot: AnalysisSnapshot, f: GimbalFollower?) {
         val now = android.os.SystemClock.elapsedRealtime()
         if (now - lastFrameLogMs >= 500) {
@@ -1235,7 +1344,10 @@ class RecordingEngine(private val context: Context) {
     private fun setupBrain(options: SessionOptions) {
         val p = analysis ?: return
         val subject = if (options.subject == Subject.ME && options.markerColor != null) com.surfcam.core.director.Subject.ME else com.surfcam.core.director.Subject.EVERYONE
-        val brain = com.surfcam.core.SurfBrain(subject, 0.0)
+        val brain = com.surfcam.core.SurfBrain(
+            subject, 0.0,
+            directorConfig = com.surfcam.core.director.DirectorConfig(searchZoom = (watchZoom ?: TELE_ZOOM).toDouble()),
+        )
         // Zone du pic tracée avant de lancer : le cap 0 du cerveau est l'axe de la caméra au démarrage, le même qu'à l'aperçu.
         val zone = _peakZone.value
         if (zone != null) {
@@ -1244,6 +1356,8 @@ class RecordingEngine(private val context: Context) {
         } else {
             SessionLog.ev("PIC", "aucune zone tracée : le pic est la direction visée au lancement")
         }
+        // Double caméra : on analyse le plan large mais on cadre pour le téléobjectif.
+        brain.director.filmHfovDeg = if (dualWatch != null) dualFilmHfov else null
         p.brain = brain
         p.onlyMarked = false
         follower?.externalControl = true
@@ -1251,7 +1365,11 @@ class RecordingEngine(private val context: Context) {
         p.opticsProvider = {
             val st = _state.value
             val focal = st.focalPx1x * st.zoom
-            if (focal > 0f) FollowController.horizontalFovDeg(focal, CaptureConfig.ANALYSIS_WIDTH).toDouble() to OPTICAL_ZOOM else null
+            // Juste après un changement de zoom, les images analysées peuvent encore être à l'ancien zoom : on les saute
+            // (les pistes continuent sur leur lancée) plutôt que de les placer au mauvais endroit.
+            val settling = watchZoom != null && android.os.SystemClock.elapsedRealtime() - lastZoomChangeMs < ZOOM_SETTLE_MS
+            if (dualWatch != null) dualWideHfov to OPTICAL_ZOOM
+            else if (focal > 0f && !settling) FollowController.horizontalFovDeg(focal, CaptureConfig.ANALYSIS_WIDTH).toDouble() to (if (watchZoom != null) st.zoom.toDouble() else OPTICAL_ZOOM) else null
         }
         try {
             val dir = java.io.File(context.filesDir, "journaux").apply { mkdirs() }
@@ -1270,6 +1388,8 @@ class RecordingEngine(private val context: Context) {
     }
 
     private fun teardownPipeline() {
+        watchZoom = null
+        dualWatch = null
         sessionGravity?.stop()
         sessionGravity = null
         journalWriter?.let { w -> try { synchronized(w) { w.flush(); w.close() } } catch (_: Exception) {} }
@@ -1304,6 +1424,9 @@ class RecordingEngine(private val context: Context) {
 
         /** Le téléobjectif vaut ×5 par rapport à l'objectif principal : c'est le zoom annoncé au cerveau, il ne change jamais. */
         const val OPTICAL_ZOOM = 5.0
+        const val MIN_WATCH_ZOOM = 2f
+        const val TELE_ZOOM = 5f
+        const val ZOOM_SETTLE_MS = 700L
 
         /** Débit du témoin large : il sert à compter les vagues, pas à être beau (≈ 3,6 Go par heure). */
         const val WITNESS_BITRATE = 8_000_000

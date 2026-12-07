@@ -18,10 +18,17 @@ class YuvToTensor {
      */
     var tenBit = false
 
+    /**
+     * Double caméra : zone de l'image source (plan large de l'objectif principal, en grande définition) qui devient l'image
+     * d'analyse. Le reste de l'appli ne voit que cette zone, mise aux dimensions de l'image d'analyse. Null : image entière.
+     */
+    var crop: android.graphics.Rect? = null
+
     private var yBytes = ByteArray(0)
     private var uBytes = ByteArray(0)
     private var vBytes = ByteArray(0)
     private var columns = IntArray(0)
+    private var columnsCrop: android.graphics.Rect? = null
 
     private var yRowStride = 0
     private var yPixelStride = 0
@@ -35,7 +42,8 @@ class YuvToTensor {
      * l'image source) qui ont la couleur du manchon. Renvoie aussi le nombre de pixels examinés.
      */
     fun markerPixels(box: com.surfcam.app.domain.tracking.BoundingBox, color: com.surfcam.app.domain.detection.MarkerColor): Pair<Int, Int> {
-        if (srcWidth == 0) return 0 to 0
+        // Le manchon n'est plus utilisé ; avec un recadrage, les coordonnées ne correspondent pas à l'image source.
+        if (srcWidth == 0 || crop != null) return 0 to 0
         if (tenBit) {
             // En 10 bits, le masque a été rempli pendant la conversion : on compte simplement dans la boîte.
             if (markerMask.size != srcWidth * srcHeight) return 0 to 0
@@ -89,7 +97,7 @@ class YuvToTensor {
      * couleur dans la zone), x et y entre 0 et 1, ou null si rien d'assez dense.
      */
     fun findMarkerBlob(color: com.surfcam.app.domain.detection.MarkerColor): Triple<Float, Float, Int>? {
-        if (srcWidth == 0 || srcHeight == 0) return null
+        if (srcWidth == 0 || srcHeight == 0 || crop != null) return null
         val cell = 20
         val cols = (srcWidth + cell - 1) / cell
         val rows = (srcHeight + cell - 1) / cell
@@ -172,11 +180,20 @@ class YuvToTensor {
         srcHeight = lb.sourceHeight
         val marker = markerColor
         if (markerMask.size != srcWidth * srcHeight) markerMask = ByteArray(srcWidth * srcHeight) else java.util.Arrays.fill(markerMask, 0)
-        if (columns.size != lb.scaledWidth) {
-            columns = IntArray(lb.scaledWidth) { x -> min((x / lb.scale).toInt(), lb.sourceWidth - 1) }
+        // Recadrage (double caméra) : le pixel (x, y) de l'image d'analyse vient de crop.left + x·kx, crop.top + y·ky.
+        val c = crop
+        val kx = if (c != null) c.width().toFloat() / lb.sourceWidth else 1f
+        val ky = if (c != null) c.height().toFloat() / lb.sourceHeight else 1f
+        val cx0 = c?.left ?: 0
+        val cy0 = c?.top ?: 0
+        val cw = c?.width() ?: lb.sourceWidth
+        val ch = c?.height() ?: lb.sourceHeight
+        if (columns.size != lb.scaledWidth || columnsCrop != c) {
+            columns = IntArray(lb.scaledWidth) { x -> cx0 + min((x / lb.scale * kx).toInt(), cw - 1) }
+            columnsCrop = c
         }
         for (row in 0 until lb.scaledHeight) {
-            val sy = min((row / lb.scale).toInt(), lb.sourceHeight - 1)
+            val sy = cy0 + min((row / lb.scale * ky).toInt(), ch - 1)
             val dstBase = (row + lb.offsetY) * width + lb.offsetX
             for (col in 0 until lb.scaledWidth) {
                 val sx = columns[col]

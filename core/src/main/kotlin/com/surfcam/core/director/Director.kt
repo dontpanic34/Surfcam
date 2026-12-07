@@ -27,10 +27,13 @@ data class DirectorConfig(
     /** Zoom de suivi et de tournage (téléobjectif). */
     val followZoom: Double = 5.0,
     /**
-     * Zoom de recherche. Égal au zoom de suivi : l'appli ne quitte jamais le téléobjectif (aucun zoom numérique, aucun
-     * changement d'objectif). Elle cherche en balayant la zone du pic avec le gimbal.
+     * Zoom de surveillance (mode tout le monde) et de recherche (mode moi). Égal au zoom de suivi par défaut : l'appli ne quitte
+     * alors jamais le téléobjectif. Plus petit (choisi par l'utilisateur à l'aperçu, ×3,5 par exemple), l'appli surveille tout
+     * le pic en plus large et resserre sur le téléobjectif ×5 dès qu'un surfeur part (« zoom dynamique »).
      */
     val searchZoom: Double = 5.0,
+    /** Zoom dynamique : après le dernier départ possible ou la fin d'une vague, on garde le ×5 encore ce délai avant de rélargir. */
+    val zoomOutAfterUs: Long = 2_500_000,
     /** Mode moi : sans voir l'utilisateur depuis ce délai, on part le chercher (si aucun clip ne tourne). */
     val searchAfterUs: Long = 8_000_000,
     /** Mode moi, au démarrage : délai avant la première recherche si l'utilisateur n'est pas dans le champ. */
@@ -114,8 +117,12 @@ class Director(
     private var targetLastSeenUs = 0L
     private var userLastSeenUs = Long.MIN_VALUE
     private var lastRideEndUs = Long.MIN_VALUE
-    private var zoom = config.followZoom
+    private var zoom = if (subject == Subject.EVERYONE) config.searchZoom else config.followZoom
     private var startUs = Long.MIN_VALUE
+
+    /** Zoom dynamique (surveillance plus large que le suivi) : on resserre au départ d'un surfeur, on rélargit au pic. */
+    val dynamicZoom: Boolean get() = config.searchZoom < config.followZoom - 0.05
+    private var zoomInUntilUs = Long.MIN_VALUE
 
     // Recherche
     private var searchIndex = 0
@@ -149,6 +156,16 @@ class Director(
         peak.setByUser((lo + hi) / 2.0, timeUs)
         peakHalfWidthDeg = (hi - lo) / 2.0
     }
+
+    /**
+     * Champ horizontal de ce qui est filmé (degrés), quand il diffère de celui de l'image analysée : en double caméra, le plan
+     * large (objectif principal) analyse et le téléobjectif ×5 filme. Cadrer, c'est placer le surfeur dans le champ du ×5.
+     * Null : on filme ce qu'on analyse (au zoom demandé).
+     */
+    @Volatile
+    var filmHfovDeg: Double? = null
+
+    private fun filmHfov(frame: Frame): Double = filmHfovDeg ?: (frame.camera.hfovDeg * frame.zoom / zoom)
 
     /** Piste candidate à un départ (votes en cours), fournie par le détecteur de vagues. */
     var candidateTrackId: Int? = null
@@ -190,8 +207,14 @@ class Director(
 
     private fun everyone(frame: Frame, tracks: List<Track>, heading: Double, ridingId: Int?, zoomLocked: Boolean): Command {
         val now = frame.timeUs
+        if (dynamicZoom) {
+            // Zoom dynamique : un surfeur part (vague ou départ possible) → téléobjectif ×5 ; calme depuis un moment → surveillance.
+            val active = ridingId != null || candidateTrackId != null
+            if (active) zoomInUntilUs = now + config.zoomOutAfterUs
+            zoom = if (active || now < zoomInUntilUs) config.followZoom else config.searchZoom
+        }
         if (ridingId != null) {
-            // Une vague part : on suit le surfeur au zoom en cours (aucun changement de zoom pendant un clip).
+            // Une vague part : on suit le surfeur (au ×5 en zoom dynamique, au zoom en cours sinon).
             val t = tracks.firstOrNull { it.id == ridingId }
             if (t != null) {
                 targetId = t.id
@@ -205,7 +228,9 @@ class Director(
         // Départ possible, pas encore confirmé : on commence déjà à tourner vers lui, sinon un surfeur qui part près du bord
         // sort du téléobjectif avant la fin de la confirmation.
         candidateTrackId?.let { id -> tracks.firstOrNull { it.id == id && it.isVisibleAt(now) } }?.let { c ->
-            if (abs(c.azimuthDeg - heading) > config.candidateEdgeFraction * frame.camera.hfovDeg / 2) {
+            // En zoom dynamique on resserre sur lui : il faut le centrer, sinon il sort du champ plus étroit du ×5.
+            val hfovAfterZoom = filmHfov(frame)
+            if (dynamicZoom || abs(c.azimuthDeg - heading) > config.candidateEdgeFraction * hfovAfterZoom / 2) {
                 lastRideEndUs = now
                 return aimAtTrack(frame, c, heading, GimbalStyle.RIDE, "départ possible de #${c.id} près du bord")
             }
@@ -218,7 +243,7 @@ class Director(
         targetId = null
         if (!zoomLocked) peak.update(now)
         enter(DirectorState.WAIT_AT_PEAK, now)
-        return aimAt(now, heading, peak.peakDeg, 0.0, frame.camera.hfovDeg, GimbalStyle.REPOSITION, null, "attente au pic")
+        return aimAt(now, heading, peak.peakDeg, 0.0, filmHfov(frame), GimbalStyle.REPOSITION, null, "attente au pic")
     }
 
     // ---------------------------------------------------------------------------------------------------------------------
@@ -396,7 +421,7 @@ class Director(
         // vitesse estimée devient trop incertaine.
         val dt = ((decisionUs - t.filterTimeUs) / 1e6).coerceIn(0.0, 0.6)
         val predicted = t.azimuthDeg + t.velocityAzDegPerSec * dt
-        return aimAt(frame.timeUs, heading, predicted, t.velocityAzDegPerSec, frame.camera.hfovDeg, style, t.id, note)
+        return aimAt(frame.timeUs, heading, predicted, t.velocityAzDegPerSec, filmHfov(frame), style, t.id, note)
     }
 
     private fun aimAt(now: Long, heading: Double, deg: Double, rate: Double, hfov: Double, style: GimbalStyle, trackId: Int?, note: String): Command {

@@ -61,6 +61,12 @@ class AnalysisPipeline(
     waveConfig: WaveConfig = WaveConfig(),
     /** HDR 10 bits : l'image d'analyse arrive alors au format P010 (le seul compatible avec un flux HDR). */
     private val tenBit: Boolean = false,
+    /**
+     * Double caméra : image reçue de l'objectif principal (plan large, grande définition) et zoom de surveillance. On en
+     * analyse la zone centrale correspondant à ce zoom, mise aux dimensions habituelles de l'image d'analyse. Null : l'image
+     * reçue est déjà l'image d'analyse.
+     */
+    private val wideSource: Pair<android.util.Size, Float>? = null,
 ) {
     interface Listener {
         fun onClipAction(action: ClipAction)
@@ -108,13 +114,23 @@ class AnalysisPipeline(
     private val readerHandler = Handler(readerThread.looper)
     private val inferenceThread = HandlerThread("analysis-inference").apply { start() }
     private val inferenceHandler = Handler(inferenceThread.looper)
-    private val reader = ImageReader.newInstance(WIDTH, HEIGHT, if (tenBit) ImageFormat.YCBCR_P010 else ImageFormat.YUV_420_888, 4)
+    private val reader = ImageReader.newInstance(
+        wideSource?.first?.width ?: WIDTH, wideSource?.first?.height ?: HEIGHT,
+        if (tenBit) ImageFormat.YCBCR_P010 else ImageFormat.YUV_420_888, 4,
+    )
 
     /** Vrai tant que le modèle lit le tenseur d'entrée : on ne le réécrit pas avant la fin de l'analyse. */
     private val busy = AtomicBoolean(false)
 
     private val letterbox = Letterbox(WIDTH, HEIGHT, OnnxPersonDetector.MODEL_WIDTH, OnnxPersonDetector.MODEL_HEIGHT)
-    private val converter = YuvToTensor().also { it.tenBit = tenBit }
+    private val converter = YuvToTensor().also { c ->
+        c.tenBit = tenBit
+        wideSource?.let { (size, zoom) ->
+            val w = (size.width / zoom.coerceAtLeast(1f)).toInt().coerceIn(16, size.width)
+            val h = (size.height / zoom.coerceAtLeast(1f)).toInt().coerceIn(9, size.height)
+            c.crop = android.graphics.Rect((size.width - w) / 2, (size.height - h) / 2, (size.width - w) / 2 + w, (size.height - h) / 2 + h)
+        }
+    }
     private val input = FloatArray(3 * OnnxPersonDetector.MODEL_WIDTH * OnnxPersonDetector.MODEL_HEIGHT)
     private val tracker = SurferTracker(TrackerConfig(frameHeight = HEIGHT))
     private val waveConfigInUse = waveConfig

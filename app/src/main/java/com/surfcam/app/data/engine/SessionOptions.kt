@@ -30,6 +30,11 @@ data class SessionOptions(
     val wideWitness: Boolean = true,
     /** La LED du flash clignote brièvement toutes les 15 s pendant la session, pour voir de loin que ça filme. */
     val ledBlink: Boolean = true,
+    /**
+     * Double caméra permise pour cette session (non mémorisé) : le plan large de l'objectif principal détecte, le téléobjectif ×5
+     * filme. Mis à faux quand le téléphone l'a refusée, pour repartir en zoom dynamique sur une seule caméra.
+     */
+    val allowDual: Boolean = true,
     /** Qui filmer : tout le monde, ou seulement moi (repéré par la couleur de mon manchon, en ×5 optique). */
     val subject: Subject = Subject.EVERYONE,
     /** Couleur du manchon que l'utilisateur porte pour être repéré parmi les surfeurs ; null = aucune. */

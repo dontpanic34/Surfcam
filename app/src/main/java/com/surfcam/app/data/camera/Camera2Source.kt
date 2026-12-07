@@ -48,6 +48,10 @@ data class CameraProbe(
     val focalPx1x: Float = 0f,
     /** Objectif principal (grand angle) de la même caméra logique, pour filmer le témoin large en même temps que le téléobjectif. */
     val widePhysicalId: String? = null,
+    /** Double caméra : focale de l'objectif principal en pixels de l'image d'analyse, à ×1 (pour le champ du plan large). */
+    val wideFocalPx1x: Float = 0f,
+    /** Double caméra : plus grande image YUV 16:9 que l'objectif principal peut donner à l'analyse (le plan large y est recadré). */
+    val wideAnalysisSize: Size? = null,
     /** État du HDR 10 bits en clair, pour l'écran d'infos. */
     val hdrText: String = "",
 )
@@ -72,6 +76,9 @@ class Camera2Source(context: Context) {
 
         /** Le témoin large est bien filmé en même temps que le téléobjectif. */
         fun onWitnessActive() = Unit
+
+        /** Double caméra refusée par le téléphone : la session doit repartir sans (analyse sur le téléobjectif ou zoom dynamique). */
+        fun onDualRefused(why: String) = Unit
 
         /** Vrai tant que l'image vient entièrement d'un objectif (aucun recadrage numérique) ; sert à avertir à l'écran. */
         fun onZoomKind(optical: Boolean) = Unit
@@ -100,6 +107,7 @@ class Camera2Source(context: Context) {
     private var analysisSurface: Surface? = null
     private var witnessSurface: Surface? = null
     private var widePhysicalId: String? = null
+    private var analysisWide = false
     private var witnessConfirmed = false
     private var analysisDropped = false
     private var fpsRange: Range<Int>? = null
@@ -271,6 +279,11 @@ class Camera2Source(context: Context) {
         }
         tenBit = hdr && fps <= 30 && hdrNote == null
         val hdrText = if (tenBit) "actif (10 bits HLG)" else "inactif : ${hdrNote ?: "?"}"
+        // Objectif principal de la même caméra logique : témoin large et, en double caméra, plan large qui détecte.
+        val wide = if (lens == Lens.TELE && physical != null) logical.physicalCameraIds
+            .mapNotNull { pid -> runCatching { pid to manager.getCameraCharacteristics(pid) }.getOrNull() }
+            .filter { it.first != physical }
+            .minByOrNull { kotlin.math.abs(equivFocal(it.second) - mainEquiv) } else null
         return CameraProbe(
             cameraId = cameraId,
             physicalId = physical,
@@ -284,10 +297,12 @@ class Camera2Source(context: Context) {
             // En 1080p le téléobjectif (≈ 12 Mpx utiles) permet un recadrage ×10 qui garde le détail natif ; en 4K il serait agrandi.
             maxZoom = minOf(zoomRange?.upper ?: 1f, if (hd) MAX_ZOOM_HD else MAX_ZOOM),
             hdrText = hdrText,
-            widePhysicalId = if (lens == Lens.TELE && physical != null) logical.physicalCameraIds
-                .mapNotNull { pid -> runCatching { pid to manager.getCameraCharacteristics(pid) }.getOrNull() }
-                .filter { it.first != physical }
-                .minByOrNull { kotlin.math.abs(equivFocal(it.second) - mainEquiv) }?.first else null,
+            widePhysicalId = wide?.first,
+            wideFocalPx1x = wide?.let { equivFocal(it.second) / 36f * CaptureConfig.ANALYSIS_WIDTH } ?: 0f,
+            wideAnalysisSize = wide?.second?.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
+                ?.getOutputSizes(android.graphics.ImageFormat.YUV_420_888)
+                ?.filter { it.width <= MAX_WIDE_ANALYSIS_WIDTH && kotlin.math.abs(it.width * 9 - it.height * 16) <= it.width / 50 }
+                ?.maxByOrNull { it.width },
             // Focale de l'objectif qui fait réellement l'image (le téléobjectif en session) : avec celle de la caméra logique, le
             // cerveau croyait voir 70,7° de champ au lieu d'environ 15° et tournait le gimbal 4 à 5 fois trop (session du 12/11).
             focalPx1x = equivFocal(sizeChars) / 36f * CaptureConfig.ANALYSIS_WIDTH,
@@ -303,8 +318,11 @@ class Camera2Source(context: Context) {
         zoom: Float,
         listener: Listener,
         witnessSurface: Surface? = null,
+        /** Double caméra : l'image d'analyse vient de l'objectif principal (plan large), le film du téléobjectif. */
+        analysisOnWide: Boolean = false,
     ) {
         this.witnessSurface = if (tenBit) null else witnessSurface
+        this.analysisWide = analysisOnWide && !tenBit && probe.widePhysicalId != null
         this.widePhysicalId = probe.widePhysicalId
         this.witnessConfirmed = false
         this.encoderSurface = encoderSurface
@@ -466,7 +484,7 @@ class Camera2Source(context: Context) {
         val outputs = mutableListOf<OutputConfiguration>()
         encoderSurface?.let { outputs += output(it, CameraMetadata.SCALER_AVAILABLE_STREAM_USE_CASES_VIDEO_RECORD) }
         previewSurface?.let { outputs += output(it, CameraMetadata.SCALER_AVAILABLE_STREAM_USE_CASES_PREVIEW) }
-        analysisSurface?.let { outputs += output(it, CameraMetadata.SCALER_AVAILABLE_STREAM_USE_CASES_PREVIEW) }
+        analysisSurface?.let { outputs += output(it, CameraMetadata.SCALER_AVAILABLE_STREAM_USE_CASES_PREVIEW, if (analysisWide) widePhysicalId else null) }
         // Témoin large : un second film, pris par l'objectif principal de la même caméra pendant que le téléobjectif filme.
         val witness = witnessSurface
         val wide = widePhysicalId
@@ -500,6 +518,8 @@ class Camera2Source(context: Context) {
                             if (witnessSurface != null) {
                                 dropWitness("configuration à deux objectifs refusée par la caméra")
                                 createSession()
+                            } else if (analysisWide) {
+                                listener?.onDualRefused("configuration plan large + téléobjectif refusée par la caméra")
                             } else if (tenBit) {
                                 // Le téléphone refuse le HDR avec ces flux : on le coupe pour les prochaines sessions.
                                 hdrPrefs.edit().putBoolean(HDR_BROKEN_KEY, true).apply()
@@ -531,12 +551,23 @@ class Camera2Source(context: Context) {
                     return
                 }
             }
+            if (analysisWide) {
+                val supported = try { camera.isSessionConfigurationSupported(config) } catch (_: Exception) { true }
+                if (!supported) {
+                    listener?.onDualRefused("le téléphone n'accepte pas l'analyse sur l'objectif principal pendant que le téléobjectif filme")
+                    return
+                }
+            }
             camera.createCaptureSession(config)
         } catch (e: Exception) {
             // Refus immédiat de la configuration : si le témoin large en fait partie, on le retire et on recommence sans lui.
             if (witnessSurface != null) {
                 dropWitness("configuration à deux objectifs refusée (${e.javaClass.simpleName})")
                 createSession()
+                return
+            }
+            if (analysisWide) {
+                listener?.onDualRefused("configuration plan large + téléobjectif refusée (${e.javaClass.simpleName})")
                 return
             }
             listener?.onError("Session caméra impossible : ${e.message}")
@@ -824,6 +855,8 @@ class Camera2Source(context: Context) {
         const val MAX_ZOOM_HD = 10f
         /** Vrai : zoom continu sur la caméra logique (pas de recréation de session, donc pas de coupure). */
         const val SEAMLESS_ZOOM = true
+        /** Plan large : au plus 4K de large (au-delà, la mémoire et la chaleur ne valent plus le gain de détail). */
+        const val MAX_WIDE_ANALYSIS_WIDTH = 4032
         const val TELEPHOTO_SWITCH = 5f
         const val TELEPHOTO_RELEASE = 4.6f
         const val MIN_SWITCH_GAP_MS = 1_500L
