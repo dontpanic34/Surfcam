@@ -313,7 +313,11 @@ fun LibraryScreen(library: VideoLibrary, learning: LearningRepository, sessionRu
 
     val activeMontage = montage
     if (activeMontage != null) {
-        val waves = activeMontage.keys.mapNotNull { byKey[it] }
+        // Une vague ajustée entre-temps est remplacée par sa nouvelle version.
+        val byName = videos.associateBy { it.name.removeSuffix(".mp4") }
+        val waves = activeMontage.keys.mapNotNull { k ->
+            com.surfcam.app.data.library.ClipReplacements.replacementOfKey(k)?.let { byName[it] } ?: byKey[k]
+        }.distinctBy { it.key }
         MontageScreen(
             title = activeMontage.title,
             montageId = activeMontage.id,

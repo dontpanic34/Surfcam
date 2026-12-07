@@ -285,6 +285,7 @@ fun SessionReviewScreen(
                     } else {
                         val old = target.video.name.removeSuffix(".mp4")
                         myWaves.rename(old, name)
+                        com.surfcam.app.data.library.ClipReplacements.note(target.video.key, old, name)
                         if (!library.delete(target.video)) library.demoteToReject(target.video)
                         index.replace(firstPart, target.entry.name, IndexEntry(name, startMs, endMs, target.entry.kind))
                         log("AJUSTÉE · $old → $name · début ${target.entry.startMs} → $startMs ms (${startMs - target.entry.startMs} ms) · fin ${target.entry.endMs} → $endMs ms (${endMs - target.entry.endMs} ms)")

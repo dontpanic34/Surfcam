@@ -79,7 +79,8 @@ fun MontageScreen(
     // Noms des vagues retenues : par défaut toutes les vagues d'origine, sans les versions recadrées.
     val included = remember(montageId) {
         mutableStateListOf<String>().also { list ->
-            val saved = prefs.getStringSet(montageId, null)
+            // Les vagues cochées gardent leur coche après un ajustement (le clip recoupé a un nouveau nom).
+            val saved = prefs.getStringSet(montageId, null)?.map { com.surfcam.app.data.library.ClipReplacements.currentName(it) + ".mp4" }?.toSet()
             list.addAll(saved ?: ordered.filter { VideoNaming.parse(it.name)?.reframed != true }.map { it.name })
         }
     }
