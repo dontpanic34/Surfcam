@@ -121,6 +121,8 @@ Correction proposée, à valider seule :
 - **les deux ensemble** pour séparer une piste ;
 - borner la croissance de la porte après plus de 1,5 s sans observation.
 
+**Décision de l'utilisateur (après relecture)** : deux vagues réunies dans un seul clip ne posent aucun problème, tant que tout est filmé et exploitable. **La coupure de piste sort de la feuille de route.** On ne la reprendra que si une fusion de pistes fait perdre une vague ou le cadre, par exemple si le gimbal suit le mauvais surfeur pendant qu'un autre part.
+
 ## Point 7 — Données d'entraînement
 
 **D'accord** avec la comparaison :
@@ -184,7 +186,6 @@ Elle ne touche ni à la détection, ni au pilotage, ni aux clips.
 - avance de 7 s ;
 - témoin 4K ;
 - vitesse d'acquisition du gimbal ;
-- coupure de piste ;
 - fusion des deux caméras ;
 - GPU/TPU.
 
