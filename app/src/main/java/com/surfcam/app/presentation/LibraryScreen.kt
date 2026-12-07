@@ -830,7 +830,7 @@ private fun SessionCard(
                 Text("${clock(group.startMs)} → ${clock(group.endMs)}", color = SurfColors.Foam, fontSize = 17.sp, fontWeight = FontWeight.Bold)
                 Text(
                     buildString {
-                        if (film != null) append("Film assemblé") else append("${parts.size} morceaux")
+                        append("Film complet")
                         append(" · ${formatSize(sizeBytes)} · ${waves.size} vague(s)")
                     },
                     color = SurfColors.Muted, fontSize = 12.sp,
@@ -895,9 +895,7 @@ private fun SessionCard(
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Button(onClick = onPlay, enabled = cover != null) { Text(if (parts.isNotEmpty()) "Revoir la session" else "Lire") }
-                if (film == null && parts.size >= 2) {
-                    OutlinedButton(onClick = onAssemble) { Text("Assembler en un film", fontSize = 13.sp) }
-                }
+                // Plus d'« Assembler » : la revue lit la session d'un seul tenant, et l'export la recolle en un seul fichier.
                 if (cover != null) {
                     OutlinedButton(onClick = onFindWaves, enabled = canFindWaves) { Text("Retrouver les vagues", fontSize = 13.sp) }
                 }

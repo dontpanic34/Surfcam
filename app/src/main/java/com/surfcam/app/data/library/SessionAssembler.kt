@@ -43,12 +43,40 @@ class SessionAssembler(private val context: Context) {
             put(MediaStore.Video.Media.IS_PENDING, 1)
         }
         val uri = resolver.insert(StorageTarget.videoUri(StorageTarget.PHONE), values) ?: return "Création du fichier impossible"
+        val error = try {
+            val descriptor = resolver.openFileDescriptor(uri, "rw") ?: return fail(uri, "Écriture du fichier impossible")
+            descriptor.use { fd -> mux(parts, fd.fileDescriptor, total, onProgress) }
+        } catch (e: Exception) {
+            "Assemblage interrompu : ${e.message}"
+        }
+        if (error != null) return fail(uri, error)
+        resolver.update(uri, ContentValues().apply { put(MediaStore.Video.Media.IS_PENDING, 0) }, null, null)
+        onProgress(1f)
+        return null
+    }
+
+    /**
+     * Recolle les morceaux dans un fichier ordinaire (pour l'export d'une session en un seul fichier). Le fichier est effacé en
+     * cas d'échec.
+     */
+    fun assembleToFile(parts: List<LibraryVideo>, file: java.io.File, onProgress: (Float) -> Unit): String? {
+        if (parts.isEmpty()) return "Aucun morceau à assembler"
+        val error = try {
+            java.io.RandomAccessFile(file, "rw").use { raf -> raf.setLength(0); mux(parts, raf.fd, parts.sumOf { it.sizeBytes }, onProgress) }
+        } catch (e: Exception) {
+            "Assemblage interrompu : ${e.message}"
+        }
+        if (error != null) file.delete()
+        return error
+    }
+
+    /** Recopie les images de tous les morceaux, à la suite, dans [fd]. Rend null si tout va bien, sinon le message d'erreur. */
+    private fun mux(parts: List<LibraryVideo>, fd: java.io.FileDescriptor, total: Long, onProgress: (Float) -> Unit): String? {
         var muxer: MediaMuxer? = null
         var muxerStarted = false
         try {
-            val descriptor = resolver.openFileDescriptor(uri, "rw") ?: return fail(uri, "Écriture du fichier impossible")
-            descriptor.use { fd ->
-                muxer = MediaMuxer(fd.fileDescriptor, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            run {
+                muxer = MediaMuxer(fd, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
                 var trackIndex = -1
                 var firstFormat: MediaFormat? = null
                 var offsetUs = 0L
@@ -61,7 +89,7 @@ class SessionAssembler(private val context: Context) {
                         extractor.setDataSource(context, part.uri, null)
                         val videoTrack = (0 until extractor.trackCount).firstOrNull {
                             extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("video/") == true
-                        } ?: return fail(uri, "Pas d'image dans un morceau")
+                        } ?: return "Pas d'image dans un morceau"
                         extractor.selectTrack(videoTrack)
                         val format = extractor.getTrackFormat(videoTrack)
                         if (firstFormat == null) {
@@ -73,14 +101,14 @@ class SessionAssembler(private val context: Context) {
                         } else if (format.getInteger(MediaFormat.KEY_WIDTH) != firstFormat.getInteger(MediaFormat.KEY_WIDTH) ||
                             format.getInteger(MediaFormat.KEY_HEIGHT) != firstFormat.getInteger(MediaFormat.KEY_HEIGHT)
                         ) {
-                            return fail(uri, "Les morceaux n'ont pas tous la même définition : assemblage impossible")
+                            return "Les morceaux n'ont pas tous la même définition : assemblage impossible"
                         }
                         var firstPts = -1L
                         var previous = -1L
                         var last = 0L
                         var frameDelta = 33_333L
                         while (true) {
-                            if (cancelled) return fail(uri, "Assemblage annulé")
+                            if (cancelled) return "Assemblage annulé"
                             buffer.clear()
                             val size = extractor.readSampleData(buffer, 0)
                             if (size < 0) break
@@ -105,11 +133,9 @@ class SessionAssembler(private val context: Context) {
                 muxer!!.stop()
                 muxerStarted = false
             }
-            resolver.update(uri, ContentValues().apply { put(MediaStore.Video.Media.IS_PENDING, 0) }, null, null)
-            onProgress(1f)
             return null
         } catch (e: Exception) {
-            return fail(uri, "Assemblage interrompu : ${e.message}")
+            return "Assemblage interrompu : ${e.message}"
         } finally {
             try {
                 if (muxerStarted) muxer?.stop()

@@ -10,7 +10,35 @@ class SessionIndexStore(private val context: Context) {
 
     private val dir = File(context.filesDir, "index").apply { mkdirs() }
 
-    private fun file(firstPartName: String) = File(dir, firstPartName.removeSuffix(".mp4") + ".txt")
+    // Préfixe « SurfCam-index- » : le fichier part avec les rapports à l'export (il sert à mesurer la détection).
+    private fun file(firstPartName: String) = File(dir, "SurfCam-index-" + firstPartName.removeSuffix(".mp4") + ".txt")
+
+    private fun write(firstPartName: String, list: List<IndexEntry>) {
+        try {
+            file(firstPartName).writeText(list.joinToString("") { SessionIndexFormat.line(it) + "\n" })
+        } catch (_: Exception) {
+        }
+    }
+
+    /** Remplace une vague (bornes corrigées par l'utilisateur, nouveau fichier). */
+    @Synchronized
+    fun replace(firstPartName: String, oldName: String, entry: IndexEntry) {
+        val list = read(firstPartName) ?: return
+        write(firstPartName, list.map { if (it.name == oldName.removeSuffix(".mp4")) entry else it })
+    }
+
+    /**
+     * Journal des corrections faites pendant la revue (bornes déplacées, « pas une vague », vagues ajoutées…), un fichier par
+     * jour, exporté avec les rapports : il sert à régler la détection et le découpage des clips.
+     */
+    fun logCorrection(day: String, text: String) {
+        try {
+            val d = File(context.filesDir, "corrections").apply { mkdirs() }
+            val stamp = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.FRANCE).format(java.util.Date())
+            File(d, "SurfCam-corrections-$day.txt").appendText("$stamp · $text\n")
+        } catch (_: Exception) {
+        }
+    }
 
     @Synchronized
     fun append(firstPartName: String, entry: IndexEntry) {
@@ -45,10 +73,6 @@ class SessionIndexStore(private val context: Context) {
     @Synchronized
     fun update(firstPartName: String, oldName: String, newName: String, kind: IndexEntry.Kind) {
         val list = read(firstPartName) ?: return
-        val updated = list.map { if (it.name == oldName.removeSuffix(".mp4")) it.copy(name = newName.removeSuffix(".mp4"), kind = kind) else it }
-        try {
-            file(firstPartName).writeText(updated.joinToString("") { SessionIndexFormat.line(it) + "\n" })
-        } catch (_: Exception) {
-        }
+        write(firstPartName, list.map { if (it.name == oldName.removeSuffix(".mp4")) it.copy(name = newName.removeSuffix(".mp4"), kind = kind) else it })
     }
 }

@@ -41,6 +41,8 @@ class Exporter(context: Context) {
         val folder: String, val name: String, val size: Long, val day: java.time.LocalDate, val alwaysResend: Boolean = false,
         /** Où se trouve le fichier sur le téléphone, pour pouvoir le supprimer (l'un ou l'autre, ou aucun pour un fichier calculé). */
         val uri: Uri? = null, val file: java.io.File? = null,
+        /** Session envoyée en un seul fichier : ses morceaux de 2 minutes, recollés au moment de l'envoi. */
+        val parts: List<LibraryVideo>? = null,
         val open: () -> java.io.InputStream?,
     )
 
@@ -80,7 +82,31 @@ class Exporter(context: Context) {
         val videos = (library.list() + library.listRejected()).filter { !it.pending && (day == null || dayOf(it.name, it.modifiedMs) == day) }
             .let { all -> if (dedupe) all.groupBy { it.name }.values.map { copies -> copies.maxBy { it.sizeBytes } } else all }.sortedBy { it.modifiedMs }
         val items = ArrayList<Item>()
+        // À l'export, les morceaux de 2 minutes d'une session partent en un seul fichier (« … - Session.mp4 »). Ils restent en
+        // morceaux sur le téléphone : si l'appli plante, on ne perd que les 2 dernières minutes.
+        val merged = HashSet<String>()
+        if (dedupe) {
+            val parts = videos.filter { VideoNaming.parse(it.name)?.let { p -> p.isSession && !p.isFilm } == true }
+                .sortedBy { VideoNaming.parse(it.name)!!.dateTime.toInstant().toEpochMilli() }
+            val groups = ArrayList<MutableList<LibraryVideo>>()
+            var lastEnd = Long.MIN_VALUE
+            for (p in parts) {
+                val parsed = VideoNaming.parse(p.name)!!
+                val start = parsed.dateTime.toInstant().toEpochMilli()
+                if (groups.isEmpty() || parsed.number == 1 || start - lastEnd > 10 * 60_000L) groups.add(ArrayList())
+                groups.last() += p
+                lastEnd = start + p.durationMs
+            }
+            for (g in groups.filter { it.size >= 2 }) {
+                val start = VideoNaming.parse(g.first().name)!!.dateTime.toInstant().toEpochMilli()
+                val name = VideoNaming.filmName(start) + ".mp4"
+                if (videos.any { it.name == name }) continue // déjà assemblée sur le téléphone : le film part tel quel
+                items += Item("Sessions", name, g.sumOf { it.sizeBytes }, dayOf(g.first().name, g.first().modifiedMs), parts = g) { null }
+                g.forEach { merged += it.key }
+            }
+        }
         for (v in videos) {
+            if (v.key in merged) continue
             val base = v.name.removeSuffix(".mp4")
             val folder = when {
                 VideoNaming.isReject(v.name) -> "Rejets"
@@ -97,7 +123,7 @@ class Exporter(context: Context) {
         }
         // Rapports de session et journaux de capteurs (ceux qui permettent de rejouer la session) : dans Téléchargements et
         // dans le dossier privé de l'appli ; chaque nom n'est pris qu'une fois.
-        for ((prefix, folder, privateDir) in listOf(Triple("SurfCam-rapport-", "Rapports", "rapports"), Triple("SurfCam-journal-", "Journaux", "journaux"), Triple("SurfCam-note-", "Notes vocales", "notes"))) {
+        for ((prefix, folder, privateDir) in listOf(Triple("SurfCam-rapport-", "Rapports", "rapports"), Triple("SurfCam-journal-", "Journaux", "journaux"), Triple("SurfCam-note-", "Notes vocales", "notes"), Triple("SurfCam-index-", "Rapports", "index"), Triple("SurfCam-corrections-", "Rapports", "corrections"))) {
             val names = HashSet<String>()
             try {
                 resolver.query(MediaStore.Downloads.EXTERNAL_CONTENT_URI,
@@ -201,9 +227,33 @@ class Exporter(context: Context) {
         val failed = ArrayList<String>()
         val folderIds = HashMap<String, String>()
         val existing = HashMap<String, Map<String, Pair<String, Long>>>()
-        for ((i, item) in items.withIndex()) {
-            onProgress(i, items.size, item.name)
-            try {
+        for ((i, first) in items.withIndex()) {
+            onProgress(i, items.size, first.name)
+            // Session en un seul fichier : recollée dans un fichier temporaire, envoyée, puis le fichier temporaire est effacé.
+            // Sans la place pour la recoller, ses morceaux partent comme avant.
+            var temp: java.io.File? = null
+            val toSend: List<Item> = if (first.parts == null) listOf(first) else {
+                val dirId = try { folderIds.getOrPut(first.folder) { ensureFolder(tree, rootId, first.folder) } } catch (_: Exception) { null }
+                val already = dirId?.let { existing.getOrPut(first.folder) { children(tree, it) }[first.name] }
+                if (already != null && already.second >= first.size * 9 / 10) { skipped++; continue }
+                val free = try { android.os.StatFs(appContext.cacheDir.path).availableBytes } catch (_: Exception) { 0L }
+                if (free > first.size + 500_000_000L) {
+                    val f = java.io.File(appContext.cacheDir, first.name)
+                    onProgress(i, items.size, "recollage de ${first.name}")
+                    val error = SessionAssembler(appContext).assembleToFile(first.parts, f) { }
+                    if (error == null) {
+                        temp = f
+                        listOf(Item(first.folder, first.name, f.length(), first.day, file = f) { f.inputStream() })
+                    } else {
+                        failed += "${first.folder}/${first.name} : $error (envoyée en morceaux)"
+                        first.parts.map { v -> Item(first.folder, v.name, v.sizeBytes, first.day, uri = v.uri) { resolver.openInputStream(v.uri) } }
+                    }
+                } else {
+                    failed += "${first.folder}/${first.name} : pas assez de place pour la recoller (${first.size / 1_000_000_000L + 1} Go), envoyée en morceaux"
+                    first.parts.map { v -> Item(first.folder, v.name, v.sizeBytes, first.day, uri = v.uri) { resolver.openInputStream(v.uri) } }
+                }
+            }
+            for (item in toSend) try {
                 val dirId = folderIds.getOrPut(item.folder) { ensureFolder(tree, rootId, item.folder) }
                 val here = existing.getOrPut(item.folder) { children(tree, dirId) }
                 val old = here[item.name]
@@ -220,8 +270,9 @@ class Exporter(context: Context) {
                 bytes += copied
             } catch (e: Exception) {
                 failed += "${item.folder}/${item.name} : ${e.javaClass.simpleName} ${e.message ?: ""}".trim()
-                if ((e.message ?: "").contains("ENOSPC")) break
             }
+            temp?.delete()
+            if (failed.lastOrNull()?.contains("ENOSPC") == true) break
         }
         onProgress(items.size, items.size, "")
         return AllResult(sent, skipped, failed, bytes)

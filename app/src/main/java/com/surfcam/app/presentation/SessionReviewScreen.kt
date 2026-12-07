@@ -79,6 +79,9 @@ import kotlinx.coroutines.withContext
 /** Une vague de la session, telle que la revue l'affiche. */
 private data class ReviewWave(val entry: IndexEntry, val video: LibraryVideo)
 
+/** Bornes en cours de réglage : nouvelle vague ([target] null) ou vague existante à ajuster. */
+private data class Edit(val startMs: Long, val endMs: Long, val target: ReviewWave?)
+
 private class ReviewData(val parts: List<SessionPart>, val waves: List<ReviewWave>, val exact: Boolean)
 
 private val KeptColor = Color(0xFF46D39A)
@@ -167,7 +170,9 @@ fun SessionReviewScreen(
     }
 
     var message by remember { mutableStateOf<String?>(null) }
-    var adding by remember { mutableStateOf<Pair<Long, Long>?>(null) }
+    var adding by remember { mutableStateOf<Edit?>(null) }
+    val day = remember(sessionStartMs) { java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.FRANCE).format(java.util.Date(sessionStartMs)) }
+    fun log(text: String) = index.logCorrection(day, "session $firstPart · $text")
     var busy by remember { mutableStateOf(false) }
     var whoFor by remember { mutableStateOf<ReviewWave?>(null) }
     var names by remember { mutableStateOf(myWaves.names()) }
@@ -188,6 +193,7 @@ fun SessionReviewScreen(
                     index.update(firstPart, w.entry.name, newName, kind)
                     myWaves.rename(w.video.name.removeSuffix(".mp4"), newName)
                 }
+                log((if (keep) "C'EST UNE VAGUE" else "PAS UNE VAGUE") + " · ${w.entry.name} → $newName · ${w.entry.startMs} → ${w.entry.endMs} ms")
                 message = if (keep) "Gardée comme vague : $newName" else "Rangée dans « Vagues rejetées » (rien n'est supprimé)."
             } else {
                 message = "Impossible de changer cette vague."
@@ -197,8 +203,13 @@ fun SessionReviewScreen(
         }
     }
 
-    fun saveAdded(startMs: Long, endMs: Long) {
+    /**
+     * Enregistre une vague ajoutée, ou les nouvelles bornes d'une vague existante : le clip est redécoupé dans le film complet,
+     * l'ancien fichier est ensuite retiré (son contenu reste dans le film de la session), le prénom et la vignette suivent.
+     */
+    fun saveEdit(edit: Edit) {
         val d = data ?: return
+        val (startMs, endMs, target) = edit
         busy = true
         scope.launch {
             val result = withContext(Dispatchers.IO) {
@@ -207,12 +218,23 @@ fun SessionReviewScreen(
                 while (VideoNaming.clipName(sessionStartMs + startMs, n) in taken) n++
                 val name = VideoNaming.clipName(sessionStartMs + startMs, n)
                 val error = ClipCutter(context).cut(d.parts, startMs * 1000, endMs * 1000, "$name.mp4")
-                if (error == null) index.append(firstPart, IndexEntry(name, startMs, endMs, IndexEntry.Kind.ADDED))
+                if (error == null) {
+                    if (target == null) {
+                        index.append(firstPart, IndexEntry(name, startMs, endMs, IndexEntry.Kind.ADDED))
+                        log("AJOUTÉE · $name · $startMs → $endMs ms")
+                    } else {
+                        val old = target.video.name.removeSuffix(".mp4")
+                        myWaves.rename(old, name)
+                        if (!library.delete(target.video)) library.demoteToReject(target.video)
+                        index.replace(firstPart, target.entry.name, IndexEntry(name, startMs, endMs, target.entry.kind))
+                        log("AJUSTÉE · $old → $name · début ${target.entry.startMs} → $startMs ms (${startMs - target.entry.startMs} ms) · fin ${target.entry.endMs} → $endMs ms (${endMs - target.entry.endMs} ms)")
+                    }
+                }
                 error to name
             }
             busy = false
             adding = null
-            message = result.first?.let { "Ajout impossible : $it" } ?: "Vague ajoutée : ${result.second}"
+            message = result.first?.let { "Impossible : $it" } ?: if (target == null) "Vague ajoutée : ${result.second}" else "Vague ajustée : ${result.second}"
             reload++
         }
     }
@@ -271,7 +293,7 @@ fun SessionReviewScreen(
                 }
                 Spacer(Modifier.weight(1f))
                 Button(
-                    onClick = { player.pause(); adding = (positionMs - 5_000).coerceAtLeast(0) to (positionMs + 10_000).coerceAtMost(totalMs) },
+                    onClick = { player.pause(); adding = Edit((positionMs - 5_000).coerceAtLeast(0), (positionMs + 10_000).coerceAtMost(totalMs), null) },
                     enabled = data != null && !busy,
                     colors = ButtonDefaults.buttonColors(containerColor = AddedColor),
                 ) { Text("+ Vague ici", color = Color.Black, fontWeight = FontWeight.Bold) }
@@ -292,6 +314,7 @@ fun SessionReviewScreen(
                         onPlay = { seek(w.entry.startMs - 1000); player.play() },
                         onWho = { whoFor = w },
                         onToggle = { setKind(w, keep = w.entry.kind == IndexEntry.Kind.REJECTED) },
+                        onAdjust = { player.pause(); adding = Edit(w.entry.startMs, w.entry.endMs, w); seek(w.entry.startMs) },
                         enabled = !busy,
                     )
                 }
@@ -320,29 +343,34 @@ fun SessionReviewScreen(
     }
 
     // Ajout d'une vague : début 5 s avant, fin 10 s après l'endroit où l'on était ; réglable à la seconde.
-    adding?.let { (s, e) ->
+    adding?.let { edit ->
+        val s = edit.startMs
+        val e = edit.endMs
         AlertDialog(
             onDismissRequest = { if (!busy) adding = null },
-            title = { Text("Ajouter une vague") },
+            title = { Text(if (edit.target == null) "Ajouter une vague" else "Ajuster le début et la fin") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("De ${clockOf(sessionStartMs + s)} à ${clockOf(sessionStartMs + e)} (${(e - s) / 1000} s)")
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text("Début", modifier = Modifier.width(44.dp))
-                        SmallAction("−1 s") { adding = (s - 1000).coerceAtLeast(0) to e }
-                        SmallAction("+1 s") { if (s + 2000 < e) adding = (s + 1000) to e }
+                        SmallAction("−5 s") { adding = edit.copy(startMs = (s - 5000).coerceAtLeast(0)) }
+                        SmallAction("−1 s") { adding = edit.copy(startMs = (s - 1000).coerceAtLeast(0)) }
+                        SmallAction("+1 s") { if (s + 2000 < e) adding = edit.copy(startMs = s + 1000) }
                         SmallAction("Voir") { seek(s); player.play() }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text("Fin", modifier = Modifier.width(44.dp))
-                        SmallAction("−1 s") { if (e - 2000 > s) adding = s to (e - 1000) }
-                        SmallAction("+1 s") { adding = s to (e + 1000).coerceAtMost(totalMs) }
+                        SmallAction("−1 s") { if (e - 2000 > s) adding = edit.copy(endMs = e - 1000) }
+                        SmallAction("+1 s") { adding = edit.copy(endMs = (e + 1000).coerceAtMost(totalMs)) }
+                        SmallAction("+5 s") { adding = edit.copy(endMs = (e + 5000).coerceAtMost(totalMs)) }
                         SmallAction("Voir") { seek((e - 3000).coerceAtLeast(s)); player.play() }
                     }
+                    if (edit.target != null) Text("Le clip est redécoupé dans le film de la session ; ta correction est notée pour régler l'appli.", color = SurfColors.Muted, fontSize = 12.sp)
                     if (busy) Text("Découpe en cours…", color = SurfColors.Muted)
                 }
             },
-            confirmButton = { TextButton(enabled = !busy, onClick = { player.pause(); saveAdded(s, e) }) { Text("Enregistrer la vague") } },
+            confirmButton = { TextButton(enabled = !busy, onClick = { player.pause(); saveEdit(edit) }) { Text(if (edit.target == null) "Enregistrer la vague" else "Enregistrer") } },
             dismissButton = { TextButton(enabled = !busy, onClick = { adding = null }) { Text("Annuler") } },
         )
     }
@@ -359,6 +387,7 @@ fun SessionReviewScreen(
                         Row(
                             Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable {
                                 myWaves.setSurfer(w.video.name, n); surferVersion++; whoFor = null
+                                log("SURFEUR · ${w.entry.name} · $n")
                             }.padding(10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -419,6 +448,7 @@ private fun WaveRow(
     onPlay: () -> Unit,
     onWho: () -> Unit,
     onToggle: () -> Unit,
+    onAdjust: () -> Unit,
     enabled: Boolean,
 ) {
     val image by produceState<android.graphics.Bitmap?>(null, w.entry.name) { value = withContext(Dispatchers.IO) { thumb() } }
@@ -452,6 +482,13 @@ private fun WaveRow(
                 modifier = Modifier.clip(RoundedCornerShape(12.dp)).background(who?.let { surferColor(it) } ?: SurfColors.Line)
                     .border(1.dp, SurfColors.Line, RoundedCornerShape(12.dp)).clickable(onClick = onWho).padding(horizontal = 10.dp, vertical = 4.dp),
             )
+            if (w.entry.kind != IndexEntry.Kind.REJECTED) {
+                Text(
+                    "Ajuster",
+                    color = SurfColors.Aqua, fontSize = 12.sp,
+                    modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(enabled = enabled, onClick = onAdjust).padding(horizontal = 6.dp, vertical = 3.dp),
+                )
+            }
             Text(
                 if (w.entry.kind == IndexEntry.Kind.REJECTED) "C'est une vague" else "Pas une vague",
                 color = SurfColors.Muted, fontSize = 12.sp,
