@@ -51,6 +51,7 @@ class MainActivity : ComponentActivity() {
             var showRejects by rememberSaveable { mutableStateOf(false) }
             var showMine by rememberSaveable { mutableStateOf(false) }
             var adjustClip by rememberSaveable { mutableStateOf<String?>(null) }
+            var adjustFrom by rememberSaveable { mutableStateOf("mine") }
             val library = remember { VideoLibrary(applicationContext) }
             BackHandler(enabled = showLibrary) { showLibrary = false }
             val enginePhase by engine.state.collectAsStateWithLifecycle()
@@ -87,15 +88,21 @@ class MainActivity : ComponentActivity() {
                 return@setContent
             }
             if (showMine) {
-                MyWavesScreen(library = library, learning = engine.learning, onBack = { showMine = false }, onAdjust = { v ->
-                    adjustClip = v.key
+                MyWavesScreen(library = library, learning = engine.learning, onBack = { showMine = false }, onAdjust = { name ->
+                    adjustClip = name
+                    adjustFrom = "mine"
                     showMine = false
                     showLibrary = true
                 })
                 return@setContent
             }
             if (showRejects) {
-                RejectsScreen(library = library, learning = engine.learning, onBack = { showRejects = false })
+                RejectsScreen(library = library, learning = engine.learning, onBack = { showRejects = false }, onAdjust = { name ->
+                    adjustClip = name
+                    adjustFrom = "rejects"
+                    showRejects = false
+                    showLibrary = true
+                })
                 return@setContent
             }
             if (showLibrary) {
@@ -110,7 +117,7 @@ class MainActivity : ComponentActivity() {
                         // Retour à « Trier les vagues » après avoir ajusté une vague ouverte depuis là.
                         adjustClip = null
                         showLibrary = false
-                        showMine = true
+                        if (adjustFrom == "rejects") showRejects = true else showMine = true
                     },
                 )
                 return@setContent

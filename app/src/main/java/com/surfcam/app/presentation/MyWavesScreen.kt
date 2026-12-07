@@ -64,7 +64,7 @@ fun MyWavesScreen(
     library: VideoLibrary,
     learning: com.surfcam.app.data.learning.LearningRepository,
     onBack: () -> Unit,
-    onAdjust: (LibraryVideo) -> Unit = {},
+    onAdjust: (String) -> Unit = {},
 ) {
     val context = LocalContext.current
     val store = remember { MyWaves(context) }
@@ -110,7 +110,7 @@ fun MyWavesScreen(
             canAdjust = { v -> v.key in adjustable },
             onAdjust = { v ->
                 playing = null
-                onAdjust(v)
+                onAdjust(v.name.removeSuffix(".mp4"))
             },
             onNotWave = { v ->
                 val at = list.indexOfFirst { it.key == v.key }

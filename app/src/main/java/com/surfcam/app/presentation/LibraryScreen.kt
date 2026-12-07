@@ -145,6 +145,17 @@ internal fun filmedSessionIn(all: List<LibraryVideo>, v: LibraryVideo): SessionG
         .firstOrNull { g -> (g.parts.isNotEmpty() || g.film != null) && g.waves.any { it.key == v.key } }
 
 /**
+ * Session filmée où ajuster ce clip : celle dont il est un chapitre, sinon (clip rejeté, qui n'en fait pas partie)
+ * celle dont les heures le contiennent.
+ */
+internal fun adjustableSessionIn(all: List<LibraryVideo>, v: LibraryVideo): SessionGroup? {
+    filmedSessionIn(all, v)?.let { return it }
+    val t = VideoNaming.rejectStart(v.name)?.toInstant()?.toEpochMilli() ?: return null
+    return SessionGrouper.group(all.filter { !it.pending }.map(::infoOf)).sessions
+        .firstOrNull { g -> (g.parts.isNotEmpty() || g.film != null) && t >= g.startMs - 60_000 && t <= g.endMs }
+}
+
+/**
  * « Pas une vague » : range le clip dans les vagues rejetées (rien n'est supprimé), met à jour l'index de sa session et
  * note la correction. À appeler hors du fil principal. Rend le nouveau nom, ou null si le rangement a échoué.
  */
@@ -155,14 +166,36 @@ internal fun markNotWave(context: android.content.Context, library: VideoLibrary
     val old = v.name.removeSuffix(".mp4")
     com.surfcam.app.data.library.MyWaves(context).rename(old, newName)
     val store = com.surfcam.app.data.library.SessionIndexStore(context)
-    if (g != null) {
-        val byKey = all.associateBy { it.key }
-        val first = g.parts.minByOrNull { it.partNumber }?.let { byKey[it.key] }
-        val key = first?.name?.removeSuffix(".mp4") ?: (g.film?.let { byKey[it.key] }?.name?.removeSuffix(".mp4") + " - partie 01")
-        store.update(key, old, newName, com.surfcam.app.domain.library.IndexEntry.Kind.REJECTED)
-    }
+    if (g != null) store.update(indexKeyIn(all, g), old, newName, com.surfcam.app.domain.library.IndexEntry.Kind.REJECTED)
     val day = java.text.SimpleDateFormat("yyyy-MM-dd", Locale.FRANCE).format(java.util.Date(startOf(v)))
     store.logCorrection(day, "lecteur · PAS UNE VAGUE · $old → $newName")
+    return newName
+}
+
+/** Clé de l'index d'une session : nom de sa partie 01 (même recollée en un seul film). */
+internal fun indexKeyIn(all: List<LibraryVideo>, g: SessionGroup): String {
+    val byKey = all.associateBy { it.key }
+    val first = g.parts.minByOrNull { it.partNumber }?.let { byKey[it.key] }
+    return first?.name?.removeSuffix(".mp4") ?: (g.film?.let { byKey[it.key] }?.name?.removeSuffix(".mp4") + " - partie 01")
+}
+
+/**
+ * « C'est une vague » sur un clip rejeté : il redevient un clip normal, et la session où il est tombé le compte désormais
+ * comme gardé (sinon il disparaissait de la revue et du calendrier). L'appli retient qu'elle s'était trompée.
+ * À appeler hors du fil principal. Rend le nouveau nom, ou null.
+ */
+internal fun markIsWave(context: android.content.Context, library: VideoLibrary, learning: LearningRepository, v: LibraryVideo): String? {
+    val all = library.list()
+    val g = adjustableSessionIn(all, v)
+    val newName = library.promoteRejected(v) ?: return null
+    val old = v.name.removeSuffix(".mp4")
+    learning.markRecovered(v.name, newName)
+    com.surfcam.app.data.library.MyWaves(context).rename(old, newName)
+    com.surfcam.app.data.engine.SessionLog.recoveredReport(context, v.name, newName, v.durationMs / 1000f)
+    val store = com.surfcam.app.data.library.SessionIndexStore(context)
+    if (g != null) store.update(indexKeyIn(all, g), old, newName, com.surfcam.app.domain.library.IndexEntry.Kind.KEPT)
+    val t = VideoNaming.rejectStart(v.name)?.toInstant()?.toEpochMilli() ?: v.modifiedMs
+    store.logCorrection(java.text.SimpleDateFormat("yyyy-MM-dd", Locale.FRANCE).format(java.util.Date(t)), "rejets · C'EST UNE VAGUE · $old → $newName")
     return newName
 }
 
@@ -187,6 +220,7 @@ fun LibraryScreen(
     learning: LearningRepository,
     sessionRunning: Boolean,
     onBack: () -> Unit,
+    /** Nom (sans .mp4) d'une vague à ouvrir directement en ajustement, gardée ou rejetée. */
     adjustClip: String? = null,
     onAdjustClosed: () -> Unit = {},
 ) {
@@ -299,13 +333,17 @@ fun LibraryScreen(
     // Ouverture directe en ajustement d'une vague (depuis « Trier les vagues ») : on retourne là-bas en quittant la revue.
     var adjustFromOutside by remember { mutableStateOf(false) }
     var adjustHandled by remember { mutableStateOf(false) }
-    if (adjustClip != null && !adjustHandled && loaded) {
+    LaunchedEffect(adjustClip, loaded) {
+        if (adjustClip == null || adjustHandled || !loaded) return@LaunchedEffect
         adjustHandled = true
-        val v = byKey[adjustClip]
-        val g = v?.let { filmedSessionOf(it) }
-        if (v != null && g != null) {
-            reviewEdit = v.name.removeSuffix(".mp4")
-            review = g.startMs
+        val found = withContext(Dispatchers.IO) {
+            val all = library.list()
+            val v = (all + library.listRejected()).firstOrNull { it.name.removeSuffix(".mp4") == adjustClip }
+            v?.let { adjustableSessionIn(all, it) }
+        }
+        if (found != null) {
+            reviewEdit = adjustClip
+            review = found.startMs
             adjustFromOutside = true
         } else onAdjustClosed()
     }

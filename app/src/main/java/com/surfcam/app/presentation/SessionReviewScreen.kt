@@ -287,7 +287,9 @@ fun SessionReviewScreen(
                         myWaves.rename(old, name)
                         com.surfcam.app.data.library.ClipReplacements.note(target.video.key, old, name)
                         if (!library.delete(target.video)) library.demoteToReject(target.video)
-                        index.replace(firstPart, target.entry.name, IndexEntry(name, startMs, endMs, target.entry.kind))
+                        // Ajuster un rejet, c'est dire que c'était une vague : le nouveau clip est un clip normal, gardé.
+                        val kind = if (target.entry.kind == IndexEntry.Kind.REJECTED) IndexEntry.Kind.KEPT else target.entry.kind
+                        index.replace(firstPart, target.entry.name, IndexEntry(name, startMs, endMs, kind))
                         log("AJUSTÉE · $old → $name · début ${target.entry.startMs} → $startMs ms (${startMs - target.entry.startMs} ms) · fin ${target.entry.endMs} → $endMs ms (${endMs - target.entry.endMs} ms)")
                     }
                 }

@@ -56,7 +56,7 @@ import kotlinx.coroutines.withContext
  * de vraies vagues (ils rejoignent Mes vidéos) ou les supprimer. L'appli ne garde que les plus récents (1,5 Go au plus).
  */
 @Composable
-fun RejectsScreen(library: VideoLibrary, learning: LearningRepository, onBack: () -> Unit) {
+fun RejectsScreen(library: VideoLibrary, learning: LearningRepository, onBack: () -> Unit, onAdjust: (String) -> Unit = {}) {
     var videos by remember { mutableStateOf<List<LibraryVideo>>(emptyList()) }
     var loaded by remember { mutableStateOf(false) }
     var playIndex by remember { mutableStateOf<Int?>(null) }
@@ -73,6 +73,13 @@ fun RejectsScreen(library: VideoLibrary, learning: LearningRepository, onBack: (
         }
     }
     LaunchedEffect(Unit) { reload() }
+    // Rejets tombés pendant une session filmée : on peut les ajuster (donc les récupérer) dans le film.
+    val adjustable by androidx.compose.runtime.produceState(emptySet<String>(), videos) {
+        value = withContext(Dispatchers.IO) {
+            val all = library.list()
+            videos.filter { adjustableSessionIn(all, it) != null }.map { it.key }.toSet()
+        }
+    }
     BackHandler { if (playIndex != null) playIndex = null else onBack() }
 
     val current = playIndex
@@ -82,14 +89,14 @@ fun RejectsScreen(library: VideoLibrary, learning: LearningRepository, onBack: (
             startIndex = current.coerceIn(0, videos.lastIndex),
             library = library,
             learning = learning,
+            canAdjust = { v -> v.key in adjustable },
+            onAdjust = { v ->
+                playIndex = null
+                onAdjust(v.name.removeSuffix(".mp4"))
+            },
             onKeepReject = { video ->
                 scope.launch {
-                    val name = withContext(Dispatchers.IO) {
-                        library.promoteRejected(video)?.also {
-                            learning.markRecovered(video.name, it); com.surfcam.app.data.library.MyWaves(context).rename(video.name, it)
-                            com.surfcam.app.data.engine.SessionLog.recoveredReport(context, video.name, it, video.durationMs / 1000f)
-                        }
-                    }
+                    val name = withContext(Dispatchers.IO) { markIsWave(context, library, learning, video) }
                     message = if (name != null) "Récupérée : $name" else "Impossible de récupérer ce clip."
                     videos = withContext(Dispatchers.IO) { library.listRejected() }
                     playIndex = if (videos.isEmpty()) null else current.coerceIn(0, videos.lastIndex)
@@ -120,7 +127,7 @@ fun RejectsScreen(library: VideoLibrary, learning: LearningRepository, onBack: (
                     }
                 }
                 Text(
-                    "Ce que l'appli a pris pour de fausses alertes. Si c'était une vraie vague, touche « Garder » : elle rejoint tes vidéos. L'appli ne conserve que les plus récentes.",
+                    "Ce que l'appli a pris pour de fausses alertes. Si c'était une vraie vague, touche « Garder » : elle rejoint tes vidéos.",
                     color = SurfColors.Muted, fontSize = 12.sp,
                 )
                 message?.let { Text(it, color = SurfColors.Warn, fontSize = 12.sp) }
@@ -153,11 +160,7 @@ fun RejectsScreen(library: VideoLibrary, learning: LearningRepository, onBack: (
                             OutlinedButton(onClick = { playIndex = i }) { Text("Voir", fontSize = 12.sp) }
                             Button(onClick = {
                                 scope.launch {
-                                    val name = withContext(Dispatchers.IO) { library.promoteRejected(v) }
-                                    if (name != null) withContext(Dispatchers.IO) {
-                                        learning.markRecovered(v.name, name); com.surfcam.app.data.library.MyWaves(context).rename(v.name, name)
-                                        com.surfcam.app.data.engine.SessionLog.recoveredReport(context, v.name, name, v.durationMs / 1000f)
-                                    }
+                                    val name = withContext(Dispatchers.IO) { markIsWave(context, library, learning, v) }
                                     message = if (name != null) "Récupérée : $name (dans Mes vidéos). L'appli retient que c'était une vraie vague pour mieux détecter les suivantes." else "Impossible de récupérer ce clip."
                                     reload()
                                 }

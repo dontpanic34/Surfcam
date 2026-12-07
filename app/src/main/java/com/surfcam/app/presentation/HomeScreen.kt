@@ -373,11 +373,6 @@ fun HomeScreen(
                 }
                 Text("1080p · 30 images/s · téléobjectif ×5 optique, sans zoom numérique", color = SurfColors.Muted, fontSize = 12.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
 
-                Text(
-                    "Réglages avancés",
-                    color = SurfColors.Muted, fontSize = 13.sp, textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth().clickable { showSettings = true }.padding(8.dp),
-                )
             }
         }
     }

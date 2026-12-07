@@ -594,7 +594,7 @@ fun PlayerScreen(
         if (isReject) {
             val buttons: @Composable () -> Unit = {
                 JudgeButton("Garder : c'est une vague", false, SurfColors.Ok) { onKeepReject?.invoke(video) }
-                JudgeButton("Rejeter : fausse alerte", false, SurfColors.Alert) { onDelete(video) }
+                if (onAdjust != null && canAdjust(video)) JudgeButton("Ajuster début / fin", false, SurfColors.Aqua) { onAdjust(video) }
             }
             if (horizontal) Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { buttons() }
             else Column(verticalArrangement = Arrangement.spacedBy(10.dp)) { buttons() }
