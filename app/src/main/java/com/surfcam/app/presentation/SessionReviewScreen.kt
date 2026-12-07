@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
@@ -134,6 +135,7 @@ fun SessionReviewScreen(
             val stored = index.read(firstPart)
             val entries = stored ?: fallback(all, rejected)
             val waves = entries.mapNotNull { e -> byName[e.name]?.let { ReviewWave(e, it) } }.sortedBy { it.entry.startMs }
+                .distinctBy { it.entry.name to it.entry.startMs } // une même ligne notée deux fois dans l'index
             ReviewData(measured, waves, stored != null)
         }
     }
@@ -340,12 +342,13 @@ fun SessionReviewScreen(
                 if (i >= 0) listState.animateScrollToItem(i)
             }
             LazyColumn(Modifier.fillMaxWidth().weight(1f).padding(top = 4.dp), state = listState) {
-                items(waves, key = { it.entry.name }) { w ->
+                // Clé unique même si deux vagues portent le même nom (anciennes versions qui numérotaient deux clips pareil).
+                itemsIndexed(waves, key = { i, w -> "$i·${w.entry.name}" }) { i, w ->
                     val who = surfers[w.entry.name]
                     WaveRow(
                         title = surferTitle(w),
                         w = w,
-                        number = waves.indexOf(w) + 1,
+                        number = i + 1,
                         clock = clockOf(sessionStartMs + w.entry.startMs),
                         who = who,
                         thumb = { myWaves.silhouette(w.video.name) ?: library.thumbnail(w.video, 160, 90) },
