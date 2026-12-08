@@ -821,8 +821,16 @@ class RecordingEngine(private val context: Context) {
         }
         setupBrain(options)
         SessionLog.ev("détecteur", com.surfcam.app.data.analysis.OnnxPersonDetector.choiceReport(context) ?: "modèle sur le processeur (pas encore chronométré)")
-        context.getSharedPreferences("gimbal", Context.MODE_PRIVATE).getString("lastLeveling", null)?.lines()?.forEach { SessionLog.ev("niveau", it) }
-        if (follower != null && com.surfcam.app.data.gimbal.OsmoMobileLink.ROLL_COMMAND_WORKS) autoLevel(displayRotationDegreesForLevel)
+        context.getSharedPreferences("gimbal", Context.MODE_PRIVATE).let { gp ->
+            val at = gp.getLong("lastLevelingAt", 0L)
+            val text = gp.getString("lastLeveling", null)
+            // Mise à niveau faite avant cette session (à l'aperçu) : recopiée avec sa date, pour ne pas la confondre avec celle d'aujourd'hui.
+            if (text != null && at > 0) {
+                SessionLog.ev("niveau", "mise à niveau précédente, du " + java.text.SimpleDateFormat("dd/MM HH:mm:ss", java.util.Locale.FRANCE).format(java.util.Date(at)) + " :")
+                text.lines().forEach { SessionLog.ev("niveau", "  $it") }
+            }
+        }
+        if (follower != null && (com.surfcam.app.data.gimbal.OsmoMobileLink.ROLL_COMMAND_WORKS || com.surfcam.app.data.gimbal.OsmoMobileLink.TRIM_WORKS)) autoLevel(displayRotationDegreesForLevel)
         // Horizon surveillé pendant toute la session : mesuré, écrit dans le rapport, et retouché entre deux clips s'il dérive.
         sessionGravity?.stop()
         rollBeforeNudge = null
@@ -1128,7 +1136,8 @@ class RecordingEngine(private val context: Context) {
      * démarrage, et au plus une fois toutes les 20 s. Un seul petit ordre de roulis, avec le sens et l'amplitude appris.
      */
     private fun keepHorizonLevel(nowMs: Long, clipActive: Boolean) {
-        if (!com.surfcam.app.data.gimbal.OsmoMobileLink.ROLL_COMMAND_WORKS) return
+        val trim = com.surfcam.app.data.gimbal.OsmoMobileLink.TRIM_WORKS
+        if (!com.surfcam.app.data.gimbal.OsmoMobileLink.ROLL_COMMAND_WORKS && !trim) return
         val roll = sessionGravity?.rollDeg ?: return
         if (follower == null || levelingBusy || clipActive || horizonGivenUp) return
         val prefs = context.getSharedPreferences("gimbal", Context.MODE_PRIVATE)
@@ -1144,7 +1153,8 @@ class RecordingEngine(private val context: Context) {
                     SessionLog.ev("niveau", "les retouches aggravent l'inclinaison (%+.1f° → %+.1f°) : retouches arrêtées pour cette session".format(before, roll))
                     return
                 }
-                prefs.edit().putInt("rollSign", -prefs.getInt("rollSign", 1)).apply()
+                if (trim) prefs.edit().putFloat("trimGain", -prefs.getFloat("trimGain", 1f)).apply()
+                else prefs.edit().putInt("rollSign", -prefs.getInt("rollSign", 1)).apply()
                 SessionLog.ev("niveau", "la retouche a aggravé l'inclinaison (%+.1f° → %+.1f°) : sens de roulis inversé".format(before, roll))
             } else {
                 nudgesThatWorsened = 0
@@ -1155,6 +1165,14 @@ class RecordingEngine(private val context: Context) {
         if (!link.state.value.connected) return
         lastRelevelMs = nowMs
         rollBeforeNudge = roll
+        if (trim) {
+            // Entre deux vagues, par le réglage horizontal : au plus 3° par retouche.
+            val leveler = com.surfcam.app.data.gimbal.HorizonLeveler(link, prefs)
+            val cmd = (-roll / leveler.trimGain()).coerceIn(-3f, 3f)
+            leveler.sendTrim(cmd)
+            SessionLog.ev("niveau", "horizon penché de %+.1f° pendant la session : réglage horizontal %+.1f°".format(roll, cmd))
+            return
+        }
         val sign = prefs.getInt("rollSign", 1)
         val gain = prefs.getFloat("rollGain", 1f).coerceIn(0.3f, 2f)
         val cmd = (-roll / gain).coerceIn(-3f, 3f)
@@ -1312,7 +1330,7 @@ class RecordingEngine(private val context: Context) {
                 // quand la mise à niveau a été faite à l'aperçu (hors session).
                 val lines = ArrayList<String>()
                 val report = com.surfcam.app.data.gimbal.HorizonLeveler(link, prefs).run({ gravity.rollDeg }, { SessionLog.ev("niveau", it); lines += it }, readPitch = { gravity.pitchDeg })
-                prefs.edit().putString("lastLeveling", (lines + report).joinToString("\n")).apply()
+                prefs.edit().putString("lastLeveling", (lines + report).joinToString("\n")).putLong("lastLevelingAt", System.currentTimeMillis()).apply()
                 SessionLog.ev("niveau", report)
                 _state.update { it.copy(message = report) }
             } catch (e: Exception) {

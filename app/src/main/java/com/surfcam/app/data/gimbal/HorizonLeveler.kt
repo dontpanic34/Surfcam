@@ -41,7 +41,68 @@ class HorizonLeveler(private val link: OsmoMobileLink, private val prefs: Shared
 
     /** Retouche manuelle de [degrees] (signé, dans le sens de l'inclinaison affichée). */
     fun nudge(degrees: Float) {
+        if (OsmoMobileLink.TRIM_WORKS) { sendTrim(-degrees / trimGain()); return }
         link.rollBy(-degrees * prefs.getInt("rollSign", 1), 0.5f)
+    }
+
+    /** Degrés d'horizon obtenus par degré de réglage (signé : le sens est appris), 1 par défaut. */
+    fun trimGain(): Float = prefs.getFloat("trimGain", 1f)
+
+    /** Envoie un décalage de réglage (degrés), découpé en messages de ±10° au plus. */
+    fun sendTrim(degrees: Float) {
+        var left = Math.round(degrees * 10)
+        while (left != 0) {
+            val part = left.coerceIn(-100, 100)
+            link.trimRoll(part)
+            left -= part
+        }
+    }
+
+    /**
+     * Mise à niveau par le réglage horizontal du gimbal (la commande de Mimo) : mesure l'horizon (téléphone immobile), décale la
+     * référence de roulis de l'écart, remesure, recommence. Le sens et l'amplitude (degrés d'horizon par degré de réglage) sont
+     * appris au premier essai et gardés. Cible ±0,3°, accepté à ±0,5°. S'arrête si le gimbal ne réagit pas, si l'écart grandit
+     * deux fois, ou au-delà de ±20° de réglage cumulé (le téléphone serait alors posé trop de travers).
+     */
+    private suspend fun runTrim(read: () -> Float?, log: (String) -> Unit): String {
+        val start = settle(read) ?: return "Le téléphone n'a pas de capteur d'inclinaison utilisable."
+        var gain = trimGain()
+        log("niveau : départ %+.2f° (réglage horizontal du gimbal, amplitude apprise %.2f)".format(start, gain))
+        if (abs(start) <= 0.3f) { lastEndDeg = start; return "Horizon droit (%+.1f°).".format(start).replace('.', ',') }
+        var before = start
+        var applied = 0f
+        var worse = 0
+        for (i in 1..6) {
+            if (abs(before) <= 0.3f) break
+            val cmd = (-before / gain).coerceIn(-10f, 10f)
+            if (abs(applied + cmd) > 20f) { log("niveau : il faudrait plus de 20° de réglage, le téléphone est posé trop de travers"); break }
+            sendTrim(cmd)
+            applied += cmd
+            delay(1_200)
+            val after = settle(read) ?: break
+            val moved = after - before
+            log("niveau : essai $i, réglage %+.1f° → horizon %+.2f° (a bougé de %+.2f°)".format(cmd, after, moved))
+            if (abs(cmd) >= 0.5f && abs(moved) < 0.15f * abs(cmd)) {
+                sendTrim(-applied)
+                log("niveau : le gimbal n'a pas réagi au réglage, réglage annulé")
+                lastEndDeg = before
+                return "Le gimbal n'a pas réagi au réglage horizontal : horizon à %+.1f°. Règle-le une fois dans l'appli Mimo (Nacelle › Ajustement horizontal).".format(before).replace('.', ',')
+            }
+            if (abs(cmd) >= 0.3f) {
+                gain = (moved / cmd).let { g -> if (abs(g) < 0.3f) 0.3f * kotlin.math.sign(g) else g.coerceIn(-2f, 2f) }
+                prefs.edit().putFloat("trimGain", gain).apply()
+            }
+            if (abs(after) > abs(before) + 0.2f && ++worse >= 2) { log("niveau : l'écart grandit, arrêt"); before = after; break }
+            before = after
+        }
+        delay(2_000)
+        val held = settle(read) ?: before
+        lastEndDeg = held
+        log("niveau : fin %+.2f° (réglage ajouté %+.1f°)".format(held, applied))
+        return when {
+            abs(held) <= 0.5f -> "Horizon redressé : %+.1f° → %+.1f°.".format(start, held).replace('.', ',')
+            else -> "Horizon : %+.1f° → %+.1f°, pas tout à fait droit.".format(start, held).replace('.', ',')
+        }
     }
 
     /** Inclinaison restante (degrés) à la fin du dernier redressement, null avant le premier. */
@@ -66,6 +127,7 @@ class HorizonLeveler(private val link: OsmoMobileLink, private val prefs: Shared
      * @return un compte rendu en français
      */
     suspend fun run(read: () -> Float?, log: (String) -> Unit = {}, readPitch: (() -> Float?)? = null): String {
+        if (OsmoMobileLink.TRIM_WORKS) return runTrim(read, log)
         if (!OsmoMobileLink.ROLL_COMMAND_WORKS) {
             val now = settle(read)
             lastEndDeg = now

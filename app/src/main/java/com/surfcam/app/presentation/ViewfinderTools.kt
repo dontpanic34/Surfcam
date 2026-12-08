@@ -66,13 +66,9 @@ fun rememberHorizonAngle(): State<Float?> {
                     gy += SMOOTHING * (e.values[1] - gy)
                 }
                 // Haut de l'écran exprimé dans les axes du téléphone, selon l'orientation de l'écran.
-                val theta = when (rotation) {
-                    Surface.ROTATION_90 -> atan2(-gy, gx)
-                    Surface.ROTATION_270 -> atan2(gy, -gx)
-                    Surface.ROTATION_180 -> atan2(-gx, -gy)
-                    else -> atan2(gx, gy)
-                }
-                angle.value = Math.toDegrees(theta.toDouble()).toFloat()
+                // Horizon de l'image d'après la gravité, quelle que soit l'orientation de l'écran (téléphone en paysage sur le
+                // gimbal pendant que l'accueil est en portrait : c'était l'erreur des « +38° »).
+                angle.value = com.surfcam.app.data.gimbal.rollFromGravity(gx, gy)
             }
 
             override fun onAccuracyChanged(s: Sensor?, accuracy: Int) = Unit

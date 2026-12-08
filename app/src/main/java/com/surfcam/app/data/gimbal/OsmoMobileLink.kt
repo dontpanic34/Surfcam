@@ -30,6 +30,8 @@ data class GimbalState(
     val received: Int = 0,
     val battery: Int? = null,
     val charging: Boolean = false,
+    /** Réglage horizontal actuel du gimbal (degrés), quand il l'envoie ; null sinon. */
+    val horizonTrim: Float? = null,
     /** Derniers échanges, du plus récent au plus ancien : sert à diagnostiquer au premier essai sur le vrai gimbal. */
     val journal: List<String> = emptyList(),
 )
@@ -159,6 +161,18 @@ class OsmoMobileLink(private val context: Context) {
         if (!ROLL_COMMAND_WORKS) return
         val packet = DjiPackets.rollBy((degrees * 10).toInt().coerceIn(-1000, 1000), (seconds * 10).toInt().coerceIn(1, 255), rollSlot)
         send(packet, force = true)
+    }
+
+    private var trimSeq = (System.nanoTime() and 0x7FFF).toInt()
+
+    /**
+     * Décale la référence de roulis du gimbal (« Ajustement horizontal » de Mimo) de [tenths] dixièmes de degré, au plus ±12,7°
+     * par message. C'est ce réglage qui redresse l'horizon : l'ordre de rotation, lui, n'a pas d'effet sur le roulis.
+     */
+    fun trimRoll(tenths: Int) {
+        if (!TRIM_WORKS || tenths == 0) return
+        trimSeq = (trimSeq + 1) and 0xFFFF
+        send(DjiPackets.horizonTrim(tenths, trimSeq), force = true)
     }
 
     private fun note(line: String) {
@@ -323,7 +337,10 @@ class OsmoMobileLink(private val context: Context) {
             _state.update { it.copy(received = it.received + 1) }
             for (m in parser.feed(data)) {
                 val b = DumlParser.battery(m)
+                val trim = DumlParser.horizonTrim(m)
                 if (b != null) _state.update { it.copy(battery = b.first, charging = b.second) }
+                else if (trim != null) _state.update { it.copy(horizonTrim = trim) }
+                else if (m.cmdSet == 0x04 && m.cmd == 0x07) note("← réglage horizontal reçu (${hex(m.payload)})")
                 else if (m.cmdSet != 0x05) note("← ensemble ${m.cmdSet} cmd ${m.cmd} : " + hex(m.payload))
             }
         }
@@ -332,6 +349,9 @@ class OsmoMobileLink(private val context: Context) {
     companion object {
         /** Le gimbal accepte-t-il qu'on le fasse tourner sur le côté (roulis) ? Non pour l'Osmo Mobile 4 (mesuré le 11/11/2026). */
         const val ROLL_COMMAND_WORKS = false
+
+        /** Le réglage de la référence de roulis (commande de Mimo, ensemble 4 commande 7) : mesuré efficace le 08/12/2026. */
+        const val TRIM_WORKS = true
 
         /** Ce qu'on dit à l'utilisateur quand l'horizon penche. */
         const val ROLL_ADVICE = "Le gimbal tient l'horizon tout seul, même si le trépied penche : la pente vient du téléphone posé de travers " +

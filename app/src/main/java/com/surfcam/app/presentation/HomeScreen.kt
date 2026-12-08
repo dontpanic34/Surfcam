@@ -147,7 +147,8 @@ fun HomeScreen(
         val leveler = HorizonLeveler(link, gp)
         val needLandscape = upright == true && !gp.getBoolean("landscapeFailed", false)
         val angle = horizon
-        val needLevel = angle != null && abs(angle) > 0.3f
+        // La mise à niveau se fait au début de la session (téléphone en paysage, mesure stable), pas ici.
+        val needLevel = false && angle != null
         if (gimbalState.connected && (needLandscape || needLevel)) {
             leveling = true
             notice = null

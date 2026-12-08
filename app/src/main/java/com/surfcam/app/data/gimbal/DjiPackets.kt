@@ -17,6 +17,29 @@ object DjiPackets {
 
     private fun le16(v: Int) = byteArrayOf((v and 0xFF).toByte(), ((v shr 8) and 0xFF).toByte())
 
+    /** CRC-8 de l'en-tête DUML (polynôme 0x31 réfléchi, départ 0x77). */
+    fun crc8(data: ByteArray): Int {
+        var c = 0x77
+        for (b in data) {
+            c = c xor (b.toInt() and 0xFF)
+            repeat(8) { c = if (c and 1 != 0) (c ushr 1) xor 0x8C else c ushr 1 }
+        }
+        return c
+    }
+
+    /**
+     * « Ajustement horizontal de la nacelle », la commande du réglage de Mimo (relevée octet par octet dans la capture Bluetooth
+     * du 08/12/2026 : ensemble 0x04, commande 0x07). [deltaTenths] est un décalage RELATIF de la référence de roulis, en
+     * dixièmes de degré (un toucher de flèche dans Mimo = ±1 ; « Restaurer » envoie l'opposé du total). Le gimbal accuse
+     * réception. [seq] change à chaque message, comme Mimo le fait.
+     */
+    fun horizonTrim(deltaTenths: Int, seq: Int): ByteArray {
+        val d = deltaTenths.coerceIn(-127, 127)
+        val head = byteArrayOf(0x55, 0x0f, 0x04)
+        val msg = head + byteArrayOf(crc8(head).toByte(), 0x02, 0x04, (seq and 0xFF).toByte(), ((seq shr 8) and 0xFF).toByte(), 0x40, 0x04, 0x07, d.toByte(), 0x00)
+        return msg + le16(crc16(msg, 0x3692))
+    }
+
     private const val MODE_RELATIVE = 0x04
     private const val MODE_SPEED = 0x80
 
@@ -77,6 +100,17 @@ class DumlParser {
 
     companion object {
         /** Niveau de batterie (%) et charge en cours, si le message est un état de batterie (ensemble 0x05, commande 0x06). */
+        /**
+         * Réglage horizontal actuel (degrés, même sens que Mimo) lu dans la position que le gimbal envoie chaque seconde
+         * (ensemble 0x04, commande 0x02, deuxième champ, en dixièmes de degré et de signe opposé). Null pour un autre message.
+         * Constaté le 08/12/2026 : le gimbal n'envoie ce message que lorsque l'appli Mimo entretient la liaison.
+         */
+        fun horizonTrim(m: DumlMessage): Float? =
+            if (m.cmdSet == 0x04 && m.cmd == 0x02 && m.payload.size >= 7) {
+                val v = ((m.payload[3].toInt() and 0xFF) or (m.payload[4].toInt() shl 8)).toShort().toInt()
+                -v / 10f
+            } else null
+
         fun battery(m: DumlMessage): Pair<Int, Boolean>? =
             if (m.cmdSet == 0x05 && m.cmd == 0x06 && m.payload.isNotEmpty()) {
                 (m.payload[0].toInt() and 0xFF) to (m.payload.last().toInt() == 1)
