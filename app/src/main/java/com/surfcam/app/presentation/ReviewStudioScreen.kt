@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -461,6 +462,46 @@ fun ReviewStudioScreen(
         }
     }
 
+    // Bande des vagues : une miniature par vague, dans l'ordre ; un toucher amène la frise dessus et la sélectionne.
+    val waveStrip: @Composable () -> Unit = {
+        val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+        val focus = sel ?: waves.lastOrNull { positionMs >= it.entry.startMs - 2_000 } ?: waves.firstOrNull()
+        val focusIndex = focus?.let { waves.indexOf(it) } ?: -1
+        LaunchedEffect(focusIndex) { if (focusIndex >= 0) listState.animateScrollToItem((focusIndex - 1).coerceAtLeast(0)) }
+        androidx.compose.foundation.lazy.LazyRow(
+            state = listState,
+            modifier = Modifier.fillMaxWidth().height(if (landscape) 58.dp else 72.dp),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            itemsIndexed(waves, key = { i, w -> "$i·${w.entry.name}" }) { _, w ->
+                val st = stateOf(w)
+                val isSel = sel?.entry?.name == w.entry.name
+                val playingNow = positionMs in w.entry.startMs..w.entry.endMs
+                Box(
+                    Modifier.fillMaxHeight().aspectRatio(16f / 9f).clip(RoundedCornerShape(8.dp))
+                        .border(2.dp, if (isSel) SurfColors.Foam else if (playingNow) SurfColors.Aqua else Color.Transparent, RoundedCornerShape(8.dp))
+                        .clickable { selected = w.entry.name; panel = null; seek(w.entry.startMs - 1_000) },
+                ) {
+                    S3Thumb(library, w.video, Modifier.fillMaxSize())
+                    if (st == WaveState.REJECTED) Box(Modifier.fillMaxSize().background(Color(0x88000000)))
+                    Text(
+                        if (st == WaveState.REJECTED) "✕" else "${numberOf(w)}", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.ExtraBold,
+                        modifier = Modifier.padding(4.dp),
+                    )
+                    Row(
+                        Modifier.align(Alignment.BottomStart).fillMaxWidth().background(Color(0x99000000)).padding(horizontal = 4.dp, vertical = 2.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(surfers[w.entry.name] ?: "?", color = surfers[w.entry.name]?.let { surferColor(it) } ?: Color(0xFFCFD8DC), fontSize = 10.sp, maxLines = 1, fontWeight = FontWeight.SemiBold)
+                        Text(durationLabel(w.entry.endMs - w.entry.startMs), color = Color.White, fontSize = 10.sp)
+                    }
+                    Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(3.dp).background(colorOfState(st)))
+                }
+            }
+        }
+    }
+
     // Zone de relecture : la proposition R7 du moment, puis le bouton à maintenir pendant la vague.
     val relecture: @Composable ColumnScope.() -> Unit = {
         val next = waves.firstOrNull { stateOf(it) == WaveState.PROPOSED && it.entry.startMs > positionMs }
@@ -615,6 +656,7 @@ fun ReviewStudioScreen(
                             transport()
                             if (sel == null) relecture() else SelectedCard(sel, stateOf(sel), numberOf(sel), surfers[sel.entry.name], sessionStartMs, takeoffOf(sel))
                             panels()
+                            if (waves.isNotEmpty()) waveStrip()
                             tools()
                         }
                     }
@@ -626,6 +668,7 @@ fun ReviewStudioScreen(
                     video(Modifier.fillMaxWidth().aspectRatio(16f / 9f))
                     transport()
                     timeline()
+                    if (waves.isNotEmpty()) waveStrip()
                     Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (sel == null) relecture() else SelectedCard(sel, stateOf(sel), numberOf(sel), surfers[sel.entry.name], sessionStartMs, takeoffOf(sel))
                         panels()
