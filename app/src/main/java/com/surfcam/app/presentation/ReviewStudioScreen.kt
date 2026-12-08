@@ -455,7 +455,7 @@ fun ReviewStudioScreen(
         }
     }
 
-    var mpp by remember { mutableFloatStateOf(prefs.getFloat("zoom", 60f)) }
+    var mpp by remember { mutableFloatStateOf(prefs.getFloat("zoom", 30f)) }
     val timeline: @Composable () -> Unit = {
         Column(Modifier.fillMaxWidth()) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -471,7 +471,7 @@ fun ReviewStudioScreen(
                 totalMs = totalMs, positionMs = positionMs, mpp = mpp, onZoom = { mpp = it.coerceIn(5f, totalMs / 200f + 1f) },
                 waves = waves, stateOf = { stateOf(it) }, numberOf = { numberOf(it) }, surfers = surfers, takeoffOf = { takeoffOf(it) }, takeoffVersion = takeoffVersion,
                 selected = sel, hold = holdFrom?.first, seen = emptyList(), parts = data?.parts.orEmpty(), prefix = prefix, adjusting = sel != null && stateOf(sel) != WaveState.REJECTED,
-                sessionStartMs = sessionStartMs, height = if (landscape) 96.dp else 124.dp,
+                sessionStartMs = sessionStartMs, height = if (landscape) 118.dp else 168.dp, library = library,
                 onScrub = { ms, exact ->
                     player.pause(); seek(ms, exact)
                     sel?.let { w -> if (exact && (ms < w.entry.startMs - 5_000 || ms > w.entry.endMs + 5_000)) { selected = null; panel = null } }
@@ -658,7 +658,6 @@ fun ReviewStudioScreen(
                             transport()
                             if (sel == null) relecture() else SelectedCard(sel, stateOf(sel), numberOf(sel), surfers[sel.entry.name], sessionStartMs, takeoffOf(sel))
                             panels()
-                            if (waves.isNotEmpty()) waveStrip()
                             tools()
                         }
                     }
@@ -670,7 +669,6 @@ fun ReviewStudioScreen(
                     video(Modifier.fillMaxWidth().aspectRatio(16f / 9f))
                     transport()
                     timeline()
-                    if (waves.isNotEmpty()) waveStrip()
                     Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (sel == null) relecture() else SelectedCard(sel, stateOf(sel), numberOf(sel), surfers[sel.entry.name], sessionStartMs, takeoffOf(sel))
                         panels()
@@ -741,6 +739,7 @@ private fun StudioTimeline(
     onBounds: (SWave, Long, Long) -> Unit,
     onTakeoff: (SWave, Long) -> Unit,
     adjusting: Boolean = false,
+    library: VideoLibrary? = null,
 ) {
     val context = LocalContext.current
     val density = androidx.compose.ui.platform.LocalDensity.current
@@ -757,6 +756,15 @@ private fun StudioTimeline(
     val zoomU = rememberUpdatedState(onZoom)
     val takeoffOfU = rememberUpdatedState(takeoffOf)
     val adjustingU = rememberUpdatedState(adjusting)
+    val waveThumbs = remember { mutableStateMapOf<String, ImageBitmap>() }
+    LaunchedEffect(waves.map { it.video.key }) {
+        val lib = library ?: return@LaunchedEffect
+        for (w in waves) {
+            if (waveThumbs.containsKey(w.video.key)) continue
+            val b = withContext(Dispatchers.IO) { try { lib.thumbnail(w.video, 192, 108)?.asImageBitmap() } catch (_: Exception) { null } } ?: continue
+            waveThumbs[w.video.key] = b
+        }
+    }
     // Deux vagues qui se chevauchent passent sur deux lignes, sans se recouvrir. Les rejetées ont leur propre ligne grise.
     val lanes = remember(waves) { laneOf(waves.filter { it.entry.kind != IndexEntry.Kind.REJECTED }) }
     val lanesU = rememberUpdatedState(lanes)
@@ -871,7 +879,7 @@ private fun StudioTimeline(
                                 ws.value.firstOrNull { v -> v.entry.kind != IndexEntry.Kind.REJECTED && inX(v) && (lanesU.value[v.entry.name] ?: 0) == lane }
                                     ?: ws.value.firstOrNull { v -> v.entry.kind != IndexEntry.Kind.REJECTED && inX(v) }
                             }
-                            y in g.annTop..(g.annBottom + 8) -> ws.value.firstOrNull { v -> v.entry.kind == IndexEntry.Kind.REJECTED && inX(v) }
+                            y in (g.annTop - 4)..(g.annBottom + 8) -> ws.value.firstOrNull { v -> v.entry.kind == IndexEntry.Kind.REJECTED && inX(v) }
                             else -> null
                         }
                         selectU.value(hit)
@@ -920,10 +928,11 @@ private fun StudioTimeline(
         }
         // Relu.
         seen.forEach { r -> val a = x(r.first); val b = x(r.last); if (b > 0 && a < w) drawRect(SurfColors.Aqua, Offset(a, g.thumbsBottom + 1), Size(b - a, 3 * density.density)) }
-        // Vagues : un bloc vert par vague (une ou deux lignes), les rejetées en fin trait gris en dessous.
-        drawRect(Color(0xFF0D1A22), Offset(0f, g.wavesTop), Size(w, g.wavesBottom - g.wavesTop))
+        // Vagues : chaque bloc montre l'image de la vague, sur toute sa durée, entouré de vert (vague) ou d'orange (rejetée),
+        // avec le prénom. Les vagues sur la ligne du haut (deux sous-lignes si elles se chevauchent), les rejetées en dessous.
         val two = lanes.values.any { it == 1 }
-        val laneH = if (two) (g.wavesBottom - g.wavesTop - 8) / 2 else g.wavesBottom - g.wavesTop - 6
+        val laneH = if (two) (g.wavesBottom - g.wavesTop - 4) / 2 else g.wavesBottom - g.wavesTop
+        val r = CornerRadius(6 * density.density)
         for (v in waves) {
             val isSel = selected?.entry?.name == v.entry.name
             val s0 = if (isSel) dragStart ?: v.entry.startMs else v.entry.startMs
@@ -931,31 +940,40 @@ private fun StudioTimeline(
             val a = x(s0); val b = x(e0)
             if (b < -20 || a > w + 20) continue
             val rejected = v.entry.kind == IndexEntry.Kind.REJECTED
-            val top = if (rejected) g.annTop + 2 else g.wavesTop + 3 + (lanes[v.entry.name] ?: 0) * (laneH + 2)
-            val h = if (rejected) (g.annBottom - g.annTop - 4).coerceAtMost(8 * density.density) else laneH
-            drawRoundRect(if (rejected) CRej else CKept, Offset(a, top), Size((b - a).coerceAtLeast(3f), h), CornerRadius(4 * density.density))
-            if (!rejected) {
-                surfers[v.entry.name]?.let { drawRect(surferColor(it), Offset(a, top), Size(b - a, 4 * density.density)) }
-                if (b - a > 14 * density.density) {
-                    val who = surfers[v.entry.name]
-                    val txt = when {
-                        who == null -> "?"
-                        b - a > (who.length * 7 + 12) * density.density -> who
-                        else -> who.split(' ', '-').filter { it.isNotEmpty() }.joinToString("") { it.take(1) }.take(2).uppercase().let { if (it.length < 2) who.take(2) else it }
+            val top = if (rejected) g.annTop else g.wavesTop + (lanes[v.entry.name] ?: 0) * (laneH + 4)
+            val h = if (rejected) g.annBottom - g.annTop else laneH
+            val bw = (b - a).coerceAtLeast(6f)
+            drawRoundRect(Color(0xFF13222C), Offset(a, top), Size(bw, h), r)
+            waveThumbs[v.video.key]?.let { img ->
+                // L'image remplit le bloc en hauteur ; répétée si le bloc est long (comme une pellicule).
+                val ih = h - 4 * density.density
+                val iw = ih * 16f / 9f
+                clipRect(a + 2 * density.density, top + 2 * density.density, a + bw - 2 * density.density, top + h - 2 * density.density) {
+                    var xx = a + 2 * density.density
+                    while (xx < a + bw) {
+                        drawImage(img, dstOffset = IntOffset(xx.toInt(), (top + 2 * density.density).toInt()), dstSize = IntSize(iw.toInt().coerceAtLeast(1), ih.toInt().coerceAtLeast(1)),
+                            alpha = if (rejected) 0.55f else 1f)
+                        xx += iw + 2 * density.density
                     }
-                    bold.color = 0xFF05231C.toInt()
-                    drawContext.canvas.nativeCanvas.save()
-                    drawContext.canvas.nativeCanvas.clipRect(a, top, b, top + h)
-                    drawContext.canvas.nativeCanvas.drawText(txt, a + 5 * density.density, top + h / 2 + 4 * density.density, bold)
-                    drawContext.canvas.nativeCanvas.restore()
                 }
             }
-            if (isSel) {
-                drawRoundRect(SurfColors.Foam, Offset(a, top - 1), Size((b - a).coerceAtLeast(3f), h + 2), CornerRadius(4 * density.density), style = Stroke(2.5f * density.density))
-                if (adjusting) for (xx in listOf(a, b)) {
-                    drawRoundRect(SurfColors.Foam, Offset(xx - 7 * density.density, g.wavesTop - 4 * density.density), Size(14 * density.density, g.wavesBottom - g.wavesTop + 8 * density.density), CornerRadius(5 * density.density))
-                    drawRect(SurfColors.Night, Offset(xx - 1 * density.density, g.wavesTop + 8 * density.density), Size(2 * density.density, g.wavesBottom - g.wavesTop - 16 * density.density))
+            val edge = if (isSel) SurfColors.Foam else if (rejected) CRej else CKept
+            drawRoundRect(edge, Offset(a, top), Size(bw, h), r, style = Stroke((if (isSel) 3f else 2.5f) * density.density))
+            if (bw > 16 * density.density && !rejected) {
+                val who = surfers[v.entry.name]
+                val txt = when {
+                    who == null -> "?"
+                    bw > (who.length * 7 + 16) * density.density -> who
+                    else -> who.split(' ', '-').filter { it.isNotEmpty() }.joinToString("") { it.take(1) }.take(2).uppercase().let { if (it.length < 2) who.take(2) else it }
                 }
+                bold.color = android.graphics.Color.WHITE
+                val tw = bold.measureText(txt)
+                drawRoundRect(Color(0xB3000000), Offset(a + 4 * density.density, top + h - 18 * density.density), Size(tw + 8 * density.density, 15 * density.density), CornerRadius(4 * density.density))
+                drawContext.canvas.nativeCanvas.drawText(txt, a + 8 * density.density, top + h - 7 * density.density, bold)
+            }
+            if (isSel && adjusting) for (xx in listOf(a, b)) {
+                drawRoundRect(SurfColors.Foam, Offset(xx - 7 * density.density, top - 4 * density.density), Size(14 * density.density, h + 8 * density.density), CornerRadius(5 * density.density))
+                drawRect(SurfColors.Night, Offset(xx - 1 * density.density, top + 8 * density.density), Size(2 * density.density, (h - 16 * density.density).coerceAtLeast(2f)))
             }
         }
         hold?.let { hs -> val a = x(hs); drawRect(CAdded.copy(alpha = 0.55f), Offset(minOf(a, w / 2), g.wavesTop + 3), Size(kotlin.math.abs(w / 2 - a), g.wavesBottom - g.wavesTop - 6)) }
@@ -974,11 +992,13 @@ private class TlGeometry(val rulerBottom: Float, val thumbsTop: Float, val thumb
 
 private fun geometry(h: Float, d: Float): TlGeometry {
     val ruler = 16 * d
-    val rest = h - ruler
-    val thumbs = rest * 0.36f
-    val waves = rest * 0.40f
-    val wavesTop = ruler + thumbs + 6 * d
-    return TlGeometry(ruler, ruler, ruler + thumbs, wavesTop, wavesTop + waves, wavesTop + waves + 2 * d, h - 2 * d)
+    val rest = h - ruler - 14 * d
+    val frames = rest * 0.24f
+    val waves = rest * 0.44f
+    val rejected = rest * 0.32f
+    val wavesTop = ruler + frames + 6 * d
+    val rejTop = wavesTop + waves + 6 * d
+    return TlGeometry(ruler, ruler, ruler + frames, wavesTop, wavesTop + waves, rejTop, rejTop + rejected)
 }
 
 /** Toute la session en petit : vagues, partie relue, fenêtre visible. Toucher ou glisser pour aller loin. */
