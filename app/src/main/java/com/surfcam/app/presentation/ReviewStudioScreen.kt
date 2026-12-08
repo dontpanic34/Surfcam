@@ -122,6 +122,17 @@ private val CKept = Color(0xFF46D39A)
 private val CAdded = Color(0xFF6FB7FF)
 private val CRej = Color(0xFFE8823A)
 private val CProp = Color(0xFF9FB0BB)
+private val CGrey = Color(0xFF5D6B75)
+
+/** Ligne de chaque vague sur la frise : 0, ou 1 si elle chevauche la précédente. */
+private fun laneOf(waves: List<SWave>): Map<String, Int> {
+    var end0 = Long.MIN_VALUE
+    val out = HashMap<String, Int>()
+    for (w in waves.sortedBy { it.entry.startMs }) {
+        if (w.entry.startMs >= end0) { out[w.entry.name] = 0; end0 = w.entry.endMs } else out[w.entry.name] = 1
+    }
+    return out
+}
 
 /** Marges du bouton maintenu : la vague commence un peu avant l'appui et finit un peu après le relâchement. */
 private const val HOLD_BEFORE_MS = 2_000L
@@ -232,7 +243,7 @@ fun ReviewStudioScreen(
     val day = remember(sessionStartMs) { java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.FRANCE).format(java.util.Date(sessionStartMs)) }
     fun log(text: String) = index.logCorrection(day, "session $indexKey · $text")
 
-    val proposalHere = if (sel == null && holdFrom == null) waves.firstOrNull { stateOf(it) == WaveState.PROPOSED && positionMs in (it.entry.startMs - 1_500)..(it.entry.endMs + 500) } else null
+    val proposalHere: SWave? = null
 
     // Suivi de la lecture : position, partie relue, ralenti automatique, boucle pendant le réglage des bornes.
     val latestWaves = rememberUpdatedState(waves)
@@ -441,8 +452,7 @@ fun ReviewStudioScreen(
         Column(Modifier.fillMaxWidth()) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    "${good.size} vagues" + (waves.count { stateOf(it) == WaveState.PROPOSED }.takeIf { it > 0 }?.let { " · $it à valider" } ?: "") +
-                        (if (waves.any { !it.exact }) " · ≈ = position à la minute" else ""),
+                    "${waves.count { it.entry.kind != IndexEntry.Kind.REJECTED }} vagues · ${waves.count { it.entry.kind == IndexEntry.Kind.REJECTED }} rejetées",
                     color = SurfColors.Muted, fontSize = 11.sp, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
                 Glyph("−", "Dézoomer", small = true) { mpp = (mpp * 1.6f).coerceAtMost(totalMs / 200f + 1f); prefs.edit().putFloat("zoom", mpp).apply() }
@@ -452,7 +462,7 @@ fun ReviewStudioScreen(
             StudioTimeline(
                 totalMs = totalMs, positionMs = positionMs, mpp = mpp, onZoom = { mpp = it.coerceIn(5f, totalMs / 200f + 1f) },
                 waves = waves, stateOf = { stateOf(it) }, numberOf = { numberOf(it) }, surfers = surfers, takeoffOf = { takeoffOf(it) }, takeoffVersion = takeoffVersion,
-                selected = sel, hold = holdFrom?.first, seen = emptyList(), parts = data?.parts.orEmpty(), prefix = prefix,
+                selected = sel, hold = holdFrom?.first, seen = emptyList(), parts = data?.parts.orEmpty(), prefix = prefix, adjusting = panel == "bounds",
                 sessionStartMs = sessionStartMs, height = if (landscape) 96.dp else 124.dp,
                 onScrub = { ms, exact -> player.pause(); seek(ms, exact) },
                 onSelect = { w -> selected = w?.entry?.name; panel = null; if (w != null) seek(w.entry.startMs - 1_000) },
@@ -504,42 +514,10 @@ fun ReviewStudioScreen(
 
     // Zone de relecture : la proposition R7 du moment, puis le bouton à maintenir pendant la vague.
     val relecture: @Composable ColumnScope.() -> Unit = {
-        val next = waves.firstOrNull { stateOf(it) == WaveState.PROPOSED && it.entry.startMs > positionMs }
-        Row(
-            Modifier.fillMaxWidth().heightIn(min = 46.dp).clip(RoundedCornerShape(12.dp)).background(SurfColors.Card)
-                .border(1.dp, if (holdFrom != null) CAdded else if (proposalHere != null) CProp else Color.Transparent, RoundedCornerShape(12.dp))
-                .padding(start = 12.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Column(Modifier.weight(1f)) {
-                when {
-                    holdFrom != null -> {
-                        Text("Vague en cours de marquage…", color = Color(0xFFCFE6FF), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                        Text("relâche à la fin de la vague", color = SurfColors.Muted, fontSize = 11.sp)
-                    }
-                    proposalHere != null -> {
-                        Text("Clip gardé par l'appli : bon ?", color = SurfColors.Foam, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                        Text("${clockOf(sessionStartMs + proposalHere.entry.startMs)} · ${durationLabel(proposalHere.entry.endMs - proposalHere.entry.startMs)}", color = SurfColors.Muted, fontSize = 11.sp)
-                    }
-                    else -> {
-                        Text(if (busy) "Découpe en cours…" else "Une vague manque ? Maintiens le bouton pendant la vague", color = SurfColors.Foam, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                        Text(
-                            "Touche un clip sur la frise pour l'ajuster, le valider ou le rejeter" + (next?.let { " · prochain clip dans ${durationLabel(it.entry.startMs - positionMs)}" } ?: ""),
-                            color = SurfColors.Muted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-            }
-            if (proposalHere != null) {
-                Text("Oui", color = Color(0xFF062A1C), fontWeight = FontWeight.ExtraBold, fontSize = 13.sp,
-                    modifier = Modifier.clip(RoundedCornerShape(9.dp)).background(CKept).clickable(enabled = !busy) {
-                        setKind(proposalHere, true); quickWho = proposalHere.entry.name; quickUntil = System.currentTimeMillis() + 7_000
-                    }.padding(horizontal = 14.dp, vertical = 9.dp))
-                Text("Non", color = Color(0xFFFFBF90), fontWeight = FontWeight.ExtraBold, fontSize = 13.sp,
-                    modifier = Modifier.clip(RoundedCornerShape(9.dp)).background(Color(0xFF3A2412)).clickable(enabled = !busy) { setKind(proposalHere, false) }
-                        .padding(horizontal = 14.dp, vertical = 9.dp))
-            }
-        }
+        Text(
+            if (busy) "Découpe en cours…" else "Touche une vague pour la corriger. Une vague manque ? Maintiens le bouton pendant la vague.",
+            color = SurfColors.Muted, fontSize = 12.sp,
+        )
         val down = holdFrom != null
         Box(
             Modifier.fillMaxWidth().height(if (landscape) 50.dp else 64.dp).clip(RoundedCornerShape(16.dp))
@@ -588,13 +566,10 @@ fun ReviewStudioScreen(
             }
             sel != null && panel == "who" -> whoChips(sel.entry.name)
             sel != null && panel == "bounds" -> Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("↻ en boucle", color = SurfColors.Aqua, fontSize = 12.sp)
+                Text("Tire les bords de la vague, ou :", color = SurfColors.Muted, fontSize = 12.sp)
                 Pill("Début ici", enabled = !busy) { if (positionMs < sel.entry.endMs - 1_000) saveBounds(positionMs, sel.entry.endMs, sel, takeoffOf(sel).takeIf { it >= positionMs }) else say("Le début doit être avant la fin") }
                 Pill("Fin ici", enabled = !busy) { if (positionMs > sel.entry.startMs + 1_000) saveBounds(sel.entry.startMs, positionMs, sel, takeoffOf(sel).takeIf { it <= positionMs }) else say("La fin doit être après le début") }
-                Pill("Take-off ici", enabled = !busy) {
-                    val t = positionMs.coerceIn(sel.entry.startMs, sel.entry.endMs)
-                    prefs.edit().putLong("to_${sel.entry.name}", t).apply(); takeoffVersion++; setVerified(sel.entry.name); log("TAKE-OFF · ${sel.entry.name} · $t ms")
-                }
+                Pill("OK") { panel = null }
             }
             sel == null && quickWho != null -> whoChips(quickWho!!)
             else -> {}
@@ -614,12 +589,12 @@ fun ReviewStudioScreen(
                 Tool("↗", "Partager") { player.pause(); sheet = "share" }
             } else {
                 val st = stateOf(sel)
-                Tool("✓", "Vague", on = st == WaveState.KEPT || st == WaveState.ADDED, color = CKept, enabled = !busy) { setKind(sel, true) }
-                Tool("✕", "Pas une vague", on = st == WaveState.REJECTED, color = CRej, enabled = !busy) { setKind(sel, false) }
-                Tool("●", "Surfeur", on = panel == "who") { panel = if (panel == "who") null else "who" }
-                Tool("⟷", "Bornes", on = panel == "bounds", enabled = !busy) { panel = if (panel == "bounds") null else "bounds"; if (panel == "bounds") { seek(sel.entry.startMs); player.play() } }
+                if (st == WaveState.REJECTED) Tool("✓", "C'est une vague", enabled = !busy) { setKind(sel, true) }
+                else Tool("✕", "Pas une vague", enabled = !busy) { setKind(sel, false) }
+                Tool("●", "Qui ?", on = panel == "who") { panel = if (panel == "who") null else "who" }
+                Tool("⟷", "Ajuster", on = panel == "bounds", enabled = !busy && st != WaveState.REJECTED) { panel = if (panel == "bounds") null else "bounds"; if (panel == "bounds") { seek(sel.entry.startMs); player.play() } }
                 Tool("↗", "Partager", enabled = st != WaveState.REJECTED) { player.pause(); shareVideo(context, sel.video); log("PARTAGÉE · ${sel.entry.name}") }
-                Tool("✔", "Terminé") { selected = null; panel = null }
+                Tool("⌄", "Fermer") { selected = null; panel = null }
             }
         }
     }
@@ -738,6 +713,7 @@ private fun StudioTimeline(
     onSelect: (SWave?) -> Unit,
     onBounds: (SWave, Long, Long) -> Unit,
     onTakeoff: (SWave, Long) -> Unit,
+    adjusting: Boolean = false,
 ) {
     val context = LocalContext.current
     val density = androidx.compose.ui.platform.LocalDensity.current
@@ -753,6 +729,10 @@ private fun StudioTimeline(
     val takeoffU = rememberUpdatedState(onTakeoff)
     val zoomU = rememberUpdatedState(onZoom)
     val takeoffOfU = rememberUpdatedState(takeoffOf)
+    val adjustingU = rememberUpdatedState(adjusting)
+    // Deux vagues qui se chevauchent passent sur deux lignes, sans se recouvrir. Les rejetées ont leur propre ligne grise.
+    val lanes = remember(waves) { laneOf(waves.filter { it.entry.kind != IndexEntry.Kind.REJECTED }) }
+    val lanesU = rememberUpdatedState(lanes)
     // Bornes en cours de glissement (affichées avant l'enregistrement).
     var dragStart by remember { mutableStateOf<Long?>(null) }
     var dragEnd by remember { mutableStateOf<Long?>(null) }
@@ -805,11 +785,10 @@ private fun StudioTimeline(
                 val x0 = down.position.x
                 val grab = with(density) { 16.dp.toPx() }
                 var mode = "pan"
-                if (s != null && y in (g.wavesTop - grab / 2)..(g.annBottom + grab / 2)) {
+                if (s != null && adjustingU.value && y in (g.wavesTop - grab / 2)..(g.annBottom + grab / 2)) {
                     when {
-                        y < g.annTop && kotlin.math.abs(x0 - xAt(s.entry.startMs)) < grab -> mode = "start"
-                        y < g.annTop && kotlin.math.abs(x0 - xAt(s.entry.endMs)) < grab -> mode = "end"
-                        y >= g.wavesBottom - 4 && kotlin.math.abs(x0 - xAt(takeoffOfU.value(s))) < grab -> mode = "to"
+                        kotlin.math.abs(x0 - xAt(s.entry.startMs)) < grab -> mode = "start"
+                        kotlin.math.abs(x0 - xAt(s.entry.endMs)) < grab -> mode = "end"
                     }
                 }
                 val startPos = pos.value
@@ -840,7 +819,18 @@ private fun StudioTimeline(
                 }
                 when {
                     !moved && mode == "pan" -> {
-                        val hit = if (y in g.wavesTop..g.annBottom) ws.value.firstOrNull { v -> x0 >= xAt(v.entry.startMs) - 6 && x0 <= xAt(v.entry.endMs) + 6 } else null
+                        val two = lanesU.value.values.any { it == 1 }
+                        val mid = (g.wavesTop + g.wavesBottom) / 2
+                        fun inX(v: SWave) = x0 >= xAt(v.entry.startMs) - 6 && x0 <= xAt(v.entry.endMs) + 6
+                        val hit = when {
+                            y in (g.wavesTop - 6)..g.wavesBottom -> {
+                                val lane = if (two && y > mid) 1 else 0
+                                ws.value.firstOrNull { v -> v.entry.kind != IndexEntry.Kind.REJECTED && inX(v) && (lanesU.value[v.entry.name] ?: 0) == lane }
+                                    ?: ws.value.firstOrNull { v -> v.entry.kind != IndexEntry.Kind.REJECTED && inX(v) }
+                            }
+                            y in g.annTop..(g.annBottom + 8) -> ws.value.firstOrNull { v -> v.entry.kind == IndexEntry.Kind.REJECTED && inX(v) }
+                            else -> null
+                        }
                         selectU.value(hit)
                     }
                     mode == "pan" && pinchDist == 0f -> scrubU.value(pos.value, true)
@@ -885,49 +875,35 @@ private fun StudioTimeline(
         }
         // Relu.
         seen.forEach { r -> val a = x(r.first); val b = x(r.last); if (b > 0 && a < w) drawRect(SurfColors.Aqua, Offset(a, g.thumbsBottom + 1), Size(b - a, 3 * density.density)) }
-        // Vagues.
+        // Vagues : un bloc vert par vague (une ou deux lignes), les rejetées en fin trait gris en dessous.
         drawRect(Color(0xFF0D1A22), Offset(0f, g.wavesTop), Size(w, g.wavesBottom - g.wavesTop))
+        val two = lanes.values.any { it == 1 }
+        val laneH = if (two) (g.wavesBottom - g.wavesTop - 8) / 2 else g.wavesBottom - g.wavesTop - 6
         for (v in waves) {
             val isSel = selected?.entry?.name == v.entry.name
             val s0 = if (isSel) dragStart ?: v.entry.startMs else v.entry.startMs
             val e0 = if (isSel) dragEnd ?: v.entry.endMs else v.entry.endMs
             val a = x(s0); val b = x(e0)
             if (b < -20 || a > w + 20) continue
-            val st = stateOf(v)
-            val top = g.wavesTop + 3; val h = g.wavesBottom - g.wavesTop - 6
-            when (st) {
-                WaveState.PROPOSED -> {
-                    drawRect(CKept.copy(alpha = 0.45f), Offset(a, top), Size(b - a, h))
-                    drawRect(CKept, Offset(a, top), Size(b - a, h), style = Stroke(1.5f * density.density, pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 7f))))
+            val rejected = v.entry.kind == IndexEntry.Kind.REJECTED
+            val top = if (rejected) g.annTop + 2 else g.wavesTop + 3 + (lanes[v.entry.name] ?: 0) * (laneH + 2)
+            val h = if (rejected) (g.annBottom - g.annTop - 4).coerceAtMost(8 * density.density) else laneH
+            drawRoundRect(if (rejected) CGrey else CKept, Offset(a, top), Size((b - a).coerceAtLeast(3f), h), CornerRadius(4 * density.density))
+            if (!rejected) {
+                surfers[v.entry.name]?.let { drawRect(surferColor(it), Offset(a, top), Size(b - a, 4 * density.density)) }
+                if (b - a > 18 * density.density) {
+                    val txt = "${numberOf(v)}" + (surfers[v.entry.name]?.takeIf { b - a > 70 * density.density }?.let { " · $it" } ?: "")
+                    bold.color = 0xFF05231C.toInt()
+                    drawContext.canvas.nativeCanvas.save()
+                    drawContext.canvas.nativeCanvas.clipRect(a, top, b, top + h)
+                    drawContext.canvas.nativeCanvas.drawText(txt, a + 5 * density.density, top + h / 2 + 4 * density.density, bold)
+                    drawContext.canvas.nativeCanvas.restore()
                 }
-                WaveState.REJECTED -> {
-                    drawRect(Color(0xFF3A2412), Offset(a, top), Size(b - a, h))
-                    clipRect(a, top, b, top + h) { var xx = a - h; while (xx < b) { drawLine(CRej, Offset(xx, top + h), Offset(xx + h, top), 2f * density.density); xx += 7 * density.density } }
-                }
-                else -> drawRect(colorOfState(st), Offset(a, top), Size(b - a, h))
-            }
-            surfers[v.entry.name]?.let { drawRect(surferColor(it), Offset(a, top), Size(b - a, 4 * density.density)) }
-            if (!v.exact) drawRect(Color.White.copy(alpha = 0.5f), Offset(a, top), Size(b - a, h), style = Stroke(1f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(3f, 4f))))
-            if (b - a > 18 * density.density) {
-                val txt = when (st) { WaveState.REJECTED -> "✕"; else -> "${numberOf(v)}" } +
-                    (surfers[v.entry.name]?.takeIf { b - a > 70 * density.density }?.let { " · $it" } ?: "") + (if (!v.exact) " ≈" else "")
-                bold.color = if (st == WaveState.REJECTED) 0xFFE6EDF1.toInt() else 0xFF05231C.toInt()
-                drawContext.canvas.nativeCanvas.save()
-                drawContext.canvas.nativeCanvas.clipRect(a, top, b, top + h)
-                drawContext.canvas.nativeCanvas.drawText(txt, a + 5 * density.density, top + h - 7 * density.density, bold)
-                drawContext.canvas.nativeCanvas.restore()
-            }
-            // Take-off.
-            val tk = if (isSel) dragTo ?: takeoffOf(v) else takeoffOf(v)
-            if (st != WaveState.REJECTED) {
-                val xt = x(tk); val cy = (g.annTop + g.annBottom) / 2; val r = 6 * density.density
-                val p = Path().apply { moveTo(xt, cy - r); lineTo(xt + r, cy); lineTo(xt, cy + r); lineTo(xt - r, cy); close() }
-                drawPath(p, if (isSel) SurfColors.Warn else Color(0xBFF1F4F5))
             }
             if (isSel) {
-                drawRect(SurfColors.Foam, Offset(a, top - 1), Size(b - a, h + 2), style = Stroke(2 * density.density))
-                for (xx in listOf(a, b)) {
-                    drawRoundRect(SurfColors.Foam, Offset(xx - 6 * density.density, g.wavesTop - 3 * density.density), Size(12 * density.density, g.wavesBottom - g.wavesTop + 6 * density.density), CornerRadius(4 * density.density))
+                drawRoundRect(SurfColors.Foam, Offset(a, top - 1), Size((b - a).coerceAtLeast(3f), h + 2), CornerRadius(4 * density.density), style = Stroke(2.5f * density.density))
+                if (adjusting) for (xx in listOf(a, b)) {
+                    drawRoundRect(SurfColors.Foam, Offset(xx - 7 * density.density, g.wavesTop - 4 * density.density), Size(14 * density.density, g.wavesBottom - g.wavesTop + 8 * density.density), CornerRadius(5 * density.density))
                     drawRect(SurfColors.Night, Offset(xx - 1 * density.density, g.wavesTop + 8 * density.density), Size(2 * density.density, g.wavesBottom - g.wavesTop - 16 * density.density))
                 }
             }
@@ -992,21 +968,12 @@ private fun MiniMap(totalMs: Long, positionMs: Long, mpp: Float, marks: List<Tri
 
 @Composable
 private fun SelectedCard(w: SWave, st: WaveState, number: Int, who: String?, sessionStartMs: Long, takeoff: Long) {
-    Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(SurfColors.Card).border(1.dp, colorOfState(st), RoundedCornerShape(12.dp)).padding(horizontal = 12.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text(
-                "Vague $number · " + when (st) { WaveState.PROPOSED -> "gardée par l'appli"; WaveState.KEPT -> "validée"; WaveState.ADDED -> "ajoutée"; WaveState.REJECTED -> "rejetée" } + (who?.let { " · $it" } ?: ""),
-                color = SurfColors.Foam, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
-            )
-            Text(
-                "${clockOf(sessionStartMs + w.entry.startMs)} → ${clockOf(sessionStartMs + w.entry.endMs)} · ${durationLabel(w.entry.endMs - w.entry.startMs)} · take-off ${clockOf(sessionStartMs + takeoff)}" + if (!w.exact) " · ≈ à la minute" else "",
-                color = SurfColors.Muted, fontSize = 11.sp,
-            )
-            Text("Tire les poignées blanches (début, fin) ou le losange (take-off) sur la frise", color = SurfColors.Muted, fontSize = 11.sp)
-        }
+    Column(Modifier.fillMaxWidth().padding(horizontal = 2.dp)) {
+        Text(
+            (if (st == WaveState.REJECTED) "Rejetée" else "Vague $number") + " · ${clockOf(sessionStartMs + w.entry.startMs)} · ${durationLabel(w.entry.endMs - w.entry.startMs)}" + (who?.let { " · $it" } ?: ""),
+            color = if (st == WaveState.REJECTED) SurfColors.Muted else SurfColors.Foam, fontSize = 16.sp, fontWeight = FontWeight.Bold,
+        )
+        if (!w.exact) Text("Position approximative (à la minute près)", color = SurfColors.Muted, fontSize = 11.sp)
     }
 }
 
@@ -1038,12 +1005,8 @@ private fun Pill(text: String, enabled: Boolean = true, onClick: () -> Unit) {
     )
 }
 
-private fun colorOfState(s: WaveState) = when (s) {
-    WaveState.PROPOSED -> CKept.copy(alpha = 0.6f)
-    WaveState.KEPT -> CKept
-    WaveState.ADDED -> CAdded
-    WaveState.REJECTED -> CRej
-}
+/** Deux couleurs seulement : vert pour une vague (gardée par l'appli, validée ou ajoutée), gris pour une rejetée. */
+private fun colorOfState(s: WaveState) = if (s == WaveState.REJECTED) CGrey else CKept
 
 @Composable
 private fun WaveListSheet(
