@@ -84,9 +84,10 @@ class MainActivity : ComponentActivity() {
                     startSession(options)
                 }
             }
-            // La bibliothèque et le lecteur suivent l'orientation du téléphone ; l'écran caméra reste en paysage (trépied).
+            // Hors caméra : l'orientation suit le réglage du téléphone (rotation auto, ou bouton de rotation proposé par Android quand
+            // elle est verrouillée), comme toutes les applis. L'écran caméra reste en paysage (trépied).
             LaunchedEffect(showLibrary, showGimbal, showCamera, showRejects, showMine, libraryStart) {
-                requestedOrientation = if (libraryStart != null || showLibrary || showGimbal || showRejects || showMine || !showCamera) ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                requestedOrientation = if (libraryStart != null || showLibrary || showGimbal || showRejects || showMine || !showCamera) ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
             }
             if (showGimbal) {
                 GimbalScreen(onBack = { showGimbal = false })
