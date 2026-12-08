@@ -302,7 +302,7 @@ fun HomeScreen(
                         drawLine(tint, Offset(size.width * 0.05f, center.y), Offset(size.width * 0.25f, center.y), strokeWidth = 1.8.dp.toPx(), cap = StrokeCap.Round)
                         drawLine(tint, Offset(size.width * 0.75f, center.y), Offset(size.width * 0.95f, center.y), strokeWidth = 1.8.dp.toPx(), cap = StrokeCap.Round)
                     }
-                    Light(
+                    if (showAfterSession) Light(
                         Modifier.weight(1f), if (silent) Health.OK else Health.WARN,
                         "Silence", if (silent) "activé" else "à activer",
                         onClick = {
@@ -348,7 +348,7 @@ fun HomeScreen(
                 if (running) {
                     BigButton("Retourner à la caméra", "Session en cours", enabled = true, onClick = onOpenCamera)
                 } else {
-                    BigButton(if (leveling) "Redressement du gimbal…" else if (showAfterSession) "Filmer" else "Préparer la session", "$qualityName · tout le monde · $gimbalName", enabled = !leveling, onClick = { if (external && (storageChecking || storageProblem != null)) showSdBlock = true else openCamera() })
+                    BigButton(if (leveling) "Redressement du gimbal…" else if (showAfterSession) "Filmer" else "Préparer la session", if (showAfterSession) "$qualityName · tout le monde · $gimbalName" else listOfNotNull(qualityName, "un seul surfeur".takeIf { options.subject == com.surfcam.app.data.engine.Subject.ME }, gimbalName).joinToString(" · "), enabled = !leveling, onClick = { if (external && (storageChecking || storageProblem != null)) showSdBlock = true else openCamera() })
                     notice?.let { Text(it, color = SurfColors.Warn, fontSize = 12.sp) }
                 }
 
@@ -360,21 +360,33 @@ fun HomeScreen(
                 }
                 if (showExportAll) ExportDayDialog(exporter) { showExportAll = false }
 
-                Heading("Pendant la session")
+                Heading(if (showAfterSession) "Pendant la session" else "Place")
                 ListCard {
                     SwitchRow("Garder toute la session", "≈ ${options.gigabytesPerHour()} Go par heure", options.fullSession, enabled = !running) { onOptionsChange(options.copy(fullSession = it)) }
-                    SwitchRow("Écran noir après 1 min", "Économise la batterie", options.sleepScreen) { onOptionsChange(options.copy(sleepScreen = it)) }
-                    SwitchRow("Flash clignotant", "Pour voir de l'eau que ça filme", options.ledBlink) { onOptionsChange(options.copy(ledBlink = it)) }
-                    SwitchRow("Témoin large", "Filme tout le pic en même temps, pour compter les vagues · ≈ 3,6 Go/h", options.wideWitness, enabled = !running) {
+                    // SurfCam 3 : seul le vrai choix (la place) reste ici ; le reste est toujours actif, réglable dans l'engrenage.
+                    if (showAfterSession) SwitchRow("Écran noir après 1 min", "Économise la batterie", options.sleepScreen) { onOptionsChange(options.copy(sleepScreen = it)) }
+                    if (showAfterSession) SwitchRow("Flash clignotant", "Pour voir de l'eau que ça filme", options.ledBlink) { onOptionsChange(options.copy(ledBlink = it)) }
+                    if (showAfterSession) SwitchRow("Témoin large", "Filme tout le pic en même temps, pour compter les vagues · ≈ 3,6 Go/h", options.wideWitness, enabled = !running) {
                         onOptionsChange(options.copy(wideWitness = it))
                     }
-                    SwitchRow("Image HDR 10 bits (à l'essai)", "Comme l'appli Google : moins de bruit, plus de nuances", options.hdr, enabled = !running) {
+                    if (showAfterSession) SwitchRow("Image HDR 10 bits (à l'essai)", "Comme l'appli Google : moins de bruit, plus de nuances", options.hdr, enabled = !running) {
                         // Un refus passé de la caméra est oublié : on lui redonne sa chance à chaque fois qu'on rallume l'option.
                         if (it) context.getSharedPreferences("camera", android.content.Context.MODE_PRIVATE).edit().putBoolean("hdr_broken", false).apply()
                         onOptionsChange(options.copy(hdr = it))
                     }
                 }
-                Text("1080p · 30 images/s · téléobjectif ×5 optique, sans zoom numérique", color = SurfColors.Muted, fontSize = 12.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+                if (!showAfterSession) Text(
+                    run {
+                        val on = listOfNotNull("écran noir après 1 min".takeIf { options.sleepScreen }, "flash clignotant".takeIf { options.ledBlink },
+                            "témoin large".takeIf { options.wideWitness }, "silence".takeIf { silent })
+                        val off = listOfNotNull("écran noir".takeIf { !options.sleepScreen }, "flash".takeIf { !options.ledBlink },
+                            "témoin large".takeIf { !options.wideWitness }, "silence".takeIf { !silent })
+                        (if (on.isNotEmpty()) "Actifs : ${on.joinToString(", ")}. " else "") +
+                            (if (off.isNotEmpty()) "Désactivés : ${off.joinToString(", ")}. " else "") + "Réglables dans ⚙."
+                    },
+                    color = SurfColors.Muted, fontSize = 12.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth(),
+                )
+                if (showAfterSession) Text("1080p · 30 images/s · téléobjectif ×5 optique, sans zoom numérique", color = SurfColors.Muted, fontSize = 12.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
 
             }
         }

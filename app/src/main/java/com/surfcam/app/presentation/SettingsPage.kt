@@ -2,7 +2,10 @@ package com.surfcam.app.presentation
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -30,6 +33,7 @@ import com.surfcam.app.data.storage.SdMover
 import com.surfcam.app.data.storage.StorageChoice
 import com.surfcam.app.data.storage.StorageTarget
 import com.surfcam.app.presentation.theme.SurfColors
+import com.surfcam.app.service.DoNotDisturb
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -59,6 +63,7 @@ fun SettingsPage(
         }
     }
     val pending by produceState(0) { while (true) { value = try { SdMover.pendingCount(context) } catch (_: Exception) { 0 }; delay(3_000) } }
+    val dndAllowed by produceState(DoNotDisturb.isAllowed(context)) { while (true) { value = DoNotDisturb.isAllowed(context); delay(2_000) } }
     val exporter = remember { com.surfcam.app.data.library.Exporter(context) }
     var showInfo by remember { mutableStateOf(false) }
     var showExport by remember { mutableStateOf(false) }
@@ -82,6 +87,28 @@ fun SettingsPage(
                 S3Group {
                     S3Row("Réglages de tournage", "Zoom, sensibilité, enregistrement complet, avancé") { showInfo = true }
                     S3Row("Stabilisateur (gimbal)", "Connexion, test, réglages du DJI") { onOpenGimbal() }
+                }
+            }
+
+            item { S3Section("Pendant la session") }
+            item {
+                S3Group {
+                    S3Switch("Écran noir après 1 min", "Économise la batterie ; touche l'écran pour le rallumer", options.sleepScreen) { onOptionsChange(options.copy(sleepScreen = it)) }
+                    S3Switch("Flash clignotant", "Pour voir de l'eau que ça filme", options.ledBlink) { onOptionsChange(options.copy(ledBlink = it)) }
+                    S3Switch("Témoin large", "Filme tout le pic en même temps · ≈ 3,6 Go/h", options.wideWitness, enabled = !running) { onOptionsChange(options.copy(wideWitness = it)) }
+                    S3Switch(
+                        "Silence pendant la session", if (options.doNotDisturb && !dndAllowed) "À autoriser une fois dans Android (touche pour ouvrir)" else "Pas de notification ni de sonnerie",
+                        options.doNotDisturb && dndAllowed,
+                    ) { on ->
+                        onOptionsChange(options.copy(doNotDisturb = on))
+                        if (on && !DoNotDisturb.isAllowed(context)) {
+                            context.startActivity(android.content.Intent(android.provider.Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+                        }
+                    }
+                    S3Switch("Image HDR 10 bits (à l'essai)", "Moins de bruit, plus de nuances", options.hdr, enabled = !running) {
+                        if (it) context.getSharedPreferences("camera", android.content.Context.MODE_PRIVATE).edit().putBoolean("hdr_broken", false).apply()
+                        onOptionsChange(options.copy(hdr = it))
+                    }
                 }
             }
 
@@ -143,4 +170,21 @@ fun SettingsPage(
         volumeName = storages.firstOrNull { it.name == options.storage && it.removable }?.name ?: storages.firstOrNull { it.removable }?.name,
         onClose = { showDiag = false },
     )
+}
+
+@Composable
+private fun S3Switch(title: String, detail: String, checked: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
+    androidx.compose.foundation.layout.Row(
+        Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(enabled = enabled) { onChange(!checked) }.padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+    ) {
+        androidx.compose.foundation.layout.Column(Modifier.weight(1f)) {
+            Text(title, color = if (enabled) SurfColors.Foam else SurfColors.Muted, fontSize = 16.sp)
+            Text(detail, color = SurfColors.Muted, fontSize = 13.sp)
+        }
+        androidx.compose.material3.Switch(
+            checked = checked, onCheckedChange = onChange, enabled = enabled,
+            colors = androidx.compose.material3.SwitchDefaults.colors(checkedTrackColor = SurfColors.Aqua, checkedThumbColor = SurfColors.OnAqua),
+        )
+    }
 }
