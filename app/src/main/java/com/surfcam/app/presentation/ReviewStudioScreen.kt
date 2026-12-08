@@ -469,7 +469,7 @@ fun ReviewStudioScreen(
             StudioTimeline(
                 totalMs = totalMs, positionMs = positionMs, mpp = mpp, onZoom = { mpp = it.coerceIn(5f, totalMs / 200f + 1f) },
                 waves = waves, stateOf = { stateOf(it) }, numberOf = { numberOf(it) }, surfers = surfers, takeoffOf = { takeoffOf(it) }, takeoffVersion = takeoffVersion,
-                selected = sel, hold = holdFrom?.first, seen = emptyList(), parts = data?.parts.orEmpty(), prefix = prefix, adjusting = panel == "bounds",
+                selected = sel, hold = holdFrom?.first, seen = emptyList(), parts = data?.parts.orEmpty(), prefix = prefix, adjusting = sel != null && stateOf(sel) != WaveState.REJECTED,
                 sessionStartMs = sessionStartMs, height = if (landscape) 96.dp else 124.dp,
                 onScrub = { ms, exact -> player.pause(); seek(ms, exact) },
                 onSelect = { w -> selected = w?.entry?.name; panel = null; if (w != null) seek(w.entry.startMs - 1_000) },
@@ -482,38 +482,61 @@ fun ReviewStudioScreen(
     // Bande des vagues : une miniature par vague, dans l'ordre ; un toucher amène la frise dessus et la sélectionne.
     val waveStrip: @Composable () -> Unit = {
         val listState = androidx.compose.foundation.lazy.rememberLazyListState()
-        val focus = sel ?: waves.lastOrNull { positionMs >= it.entry.startMs - 2_000 } ?: waves.firstOrNull()
-        val focusIndex = focus?.let { waves.indexOf(it) } ?: -1
-        LaunchedEffect(focusIndex) { if (focusIndex >= 0) listState.animateScrollToItem((focusIndex - 1).coerceAtLeast(0)) }
-        androidx.compose.foundation.lazy.LazyRow(
-            state = listState,
-            modifier = Modifier.fillMaxWidth().height(if (landscape) 58.dp else 72.dp),
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            itemsIndexed(waves, key = { i, w -> "$i·${w.entry.name}" }) { _, w ->
-                val st = stateOf(w)
-                val isSel = sel?.entry?.name == w.entry.name
-                val playingNow = positionMs in w.entry.startMs..w.entry.endMs
-                Box(
-                    Modifier.fillMaxHeight().aspectRatio(16f / 9f).clip(RoundedCornerShape(8.dp))
-                        .border(2.dp, if (isSel) SurfColors.Foam else if (playingNow) SurfColors.Aqua else Color.Transparent, RoundedCornerShape(8.dp))
-                        .clickable { selected = w.entry.name; panel = null; seek(w.entry.startMs - 1_000) },
-                ) {
-                    S3Thumb(library, w.video, Modifier.fillMaxSize())
-                    if (st == WaveState.REJECTED) Box(Modifier.fillMaxSize().background(Color(0x88000000)))
-                    Text(
-                        if (st == WaveState.REJECTED) "✕" else "${numberOf(w)}", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.ExtraBold,
-                        modifier = Modifier.padding(4.dp),
-                    )
-                    Row(
-                        Modifier.align(Alignment.BottomStart).fillMaxWidth().background(Color(0x99000000)).padding(horizontal = 4.dp, vertical = 2.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Text(surfers[w.entry.name] ?: "?", color = surfers[w.entry.name]?.let { surferColor(it) } ?: Color(0xFFCFD8DC), fontSize = 10.sp, maxLines = 1, fontWeight = FontWeight.SemiBold)
-                        Text(durationLabel(w.entry.endMs - w.entry.startMs), color = Color.White, fontSize = 10.sp)
+        val stripH = if (landscape) 58.dp else 72.dp
+        var lastTouch by remember { mutableLongStateOf(0L) }
+        androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val dens = androidx.compose.ui.platform.LocalDensity.current
+            val itemW = with(dens) { (stripH * 16f / 9f).toPx() }
+            val stride = itemW + with(dens) { 6.dp.toPx() }
+            val pad = with(dens) { 10.dp.toPx() }
+            val viewW = with(dens) { maxWidth.toPx() }
+            // La bande suit la lecture : la vague qui est sous la tête de lecture reste au centre (sauf si on vient de la toucher).
+            LaunchedEffect(positionMs, waves.size) {
+                if (waves.isEmpty() || System.currentTimeMillis() - lastTouch < 2_500) return@LaunchedEffect
+                val starts = waves.map { it.entry.startMs }
+                val i = starts.indexOfLast { it <= positionMs }
+                val f = when {
+                    i < 0 -> 0f
+                    i >= starts.size - 1 -> (starts.size - 1).toFloat()
+                    else -> i + ((positionMs - starts[i]).toFloat() / (starts[i + 1] - starts[i]).coerceAtLeast(1)).coerceIn(0f, 1f)
+                }
+                val abs = (pad + f * stride + itemW / 2 - viewW / 2).coerceAtLeast(0f)
+                val idx = (abs / stride).toInt().coerceIn(0, waves.size - 1)
+                listState.scrollToItem(idx, (abs - idx * stride).toInt())
+            }
+            androidx.compose.foundation.lazy.LazyRow(
+                state = listState,
+                modifier = Modifier.fillMaxWidth().height(stripH).pointerInput(Unit) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                            lastTouch = System.currentTimeMillis()
+                        }
                     }
-                    Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(3.dp).background(colorOfState(st)))
+                },
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                itemsIndexed(waves, key = { i, w -> "$i·${w.entry.name}" }) { _, w ->
+                    val st = stateOf(w)
+                    val isSel = sel?.entry?.name == w.entry.name
+                    // Contour : vert = vague, orange = rejetée ; blanc pour celle qu'on vient de toucher.
+                    val edge = if (isSel) SurfColors.Foam else if (st == WaveState.REJECTED) CRej else CKept
+                    Box(
+                        Modifier.fillMaxHeight().aspectRatio(16f / 9f).clip(RoundedCornerShape(8.dp))
+                            .border(if (isSel) 3.dp else 2.dp, edge, RoundedCornerShape(8.dp))
+                            .clickable { lastTouch = System.currentTimeMillis(); selected = w.entry.name; panel = null; seek(w.entry.startMs - 1_000) },
+                    ) {
+                        S3Thumb(library, w.video, Modifier.fillMaxSize().padding(2.dp).clip(RoundedCornerShape(6.dp)))
+                        if (st == WaveState.REJECTED) Box(Modifier.fillMaxSize().background(Color(0x66000000)))
+                        Row(
+                            Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(2.dp).background(Color(0x99000000)).padding(horizontal = 4.dp, vertical = 2.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(surfers[w.entry.name] ?: "?", color = surfers[w.entry.name]?.let { surferColor(it) } ?: Color(0xFFCFD8DC), fontSize = 10.sp, maxLines = 1, fontWeight = FontWeight.SemiBold)
+                            Text(durationLabel(w.entry.endMs - w.entry.startMs), color = Color.White, fontSize = 10.sp)
+                        }
+                    }
                 }
             }
         }
@@ -593,7 +616,6 @@ fun ReviewStudioScreen(
                 if (st == WaveState.REJECTED) Tool("✓", "C'est une vague", enabled = !busy) { setKind(sel, true) }
                 else Tool("✕", "Pas une vague", enabled = !busy) { setKind(sel, false) }
                 Tool("●", "Qui ?", on = panel == "who") { panel = if (panel == "who") null else "who" }
-                Tool("⟷", "Ajuster", on = panel == "bounds", enabled = !busy && st != WaveState.REJECTED) { panel = if (panel == "bounds") null else "bounds"; if (panel == "bounds") { seek(sel.entry.startMs); player.play() } }
                 Tool("↗", "Partager", enabled = st != WaveState.REJECTED) { player.pause(); shareVideo(context, sel.video); log("PARTAGÉE · ${sel.entry.name}") }
                 Tool("⌄", "Fermer") { selected = null; panel = null }
             }
@@ -739,14 +761,17 @@ private fun StudioTimeline(
     var dragEnd by remember { mutableStateOf<Long?>(null) }
     var dragTo by remember { mutableStateOf<Long?>(null) }
     var widthPx by remember { mutableFloatStateOf(1f) }
+    // Pendant qu'on tire une poignée, la frise reste immobile (sinon elle glisserait sous le doigt) et la vidéo montre l'image
+    // à l'endroit de la poignée.
+    var frozenPos by remember { mutableStateOf<Long?>(null) }
 
     // Miniatures à la demande, gardées en mémoire (les plus anciennes sont oubliées).
     val thumbs = remember { mutableStateMapOf<String, ImageBitmap>() }
     val order = remember { ArrayDeque<String>() }
     val tilePx = with(density) { 56.dp.toPx() }
     val quantum = listOf(2_000L, 5_000L, 10_000L, 30_000L, 60_000L, 120_000L, 300_000L).firstOrNull { it >= tilePx * mpp } ?: 600_000L
-    val firstK = ((positionMs - widthPx / 2 * mpp) / quantum).toLong() - 1
-    val lastK = ((positionMs + widthPx / 2 * mpp) / quantum).toLong() + 1
+    val firstK = (((frozenPos ?: positionMs) - widthPx / 2 * mpp) / quantum).toLong() - 1
+    val lastK = (((frozenPos ?: positionMs) + widthPx / 2 * mpp) / quantum).toLong() + 1
     val retrievers = remember { HashMap<Int, MediaMetadataRetriever>() }
     DisposableEffect(Unit) { onDispose { retrievers.values.forEach { runCatching { it.release() } }; retrievers.clear() } }
     LaunchedEffect(quantum, firstK, lastK, parts.size) {
@@ -778,8 +803,9 @@ private fun StudioTimeline(
             awaitEachGesture {
                 val down = awaitFirstDown()
                 val w = size.width.toFloat()
-                fun tAt(x: Float) = (pos.value + (x - w / 2) * zoom.value).toLong().coerceIn(0, total.value)
-                fun xAt(t: Long) = w / 2 + (t - pos.value) / zoom.value
+                val ref = pos.value
+                fun tAt(x: Float) = (ref + (x - w / 2) * zoom.value).toLong().coerceIn(0, total.value)
+                fun xAt(t: Long) = w / 2 + (t - ref) / zoom.value
                 val g = geometry(size.height.toFloat(), density.density)
                 val s = selNow.value
                 val y = down.position.y
@@ -791,6 +817,7 @@ private fun StudioTimeline(
                         kotlin.math.abs(x0 - xAt(s.entry.startMs)) < grab -> mode = "start"
                         kotlin.math.abs(x0 - xAt(s.entry.endMs)) < grab -> mode = "end"
                     }
+                    if (mode != "pan") frozenPos = ref
                 }
                 val startPos = pos.value
                 var moved = false
@@ -812,8 +839,8 @@ private fun StudioTimeline(
                     if (kotlin.math.abs(dx) > 6f) moved = true
                     if (moved && pinchDist == 0f) when (mode) {
                         "pan" -> scrubU.value((startPos - dx * zoom.value).toLong().coerceIn(0, total.value), false)
-                        "start" -> dragStart = tAt(c.position.x).coerceAtMost((dragEnd ?: s!!.entry.endMs) - 1_000)
-                        "end" -> dragEnd = tAt(c.position.x).coerceAtLeast((dragStart ?: s!!.entry.startMs) + 1_000)
+                        "start" -> { dragStart = tAt(c.position.x).coerceAtMost((dragEnd ?: s!!.entry.endMs) - 1_000); scrubU.value(dragStart!!, false) }
+                        "end" -> { dragEnd = tAt(c.position.x).coerceAtLeast((dragStart ?: s!!.entry.startMs) + 1_000); scrubU.value(dragEnd!!, false) }
                         "to" -> dragTo = tAt(c.position.x).coerceIn(s!!.entry.startMs, s.entry.endMs)
                     }
                     c.consume()
@@ -842,16 +869,18 @@ private fun StudioTimeline(
                     }
                     mode == "to" -> dragTo?.let { takeoffU.value(s!!, it) }
                 }
-                dragStart = null; dragEnd = null; dragTo = null
+                if (mode == "start" || mode == "end") scrubU.value((dragStart ?: dragEnd) ?: pos.value, true)
+                dragStart = null; dragEnd = null; dragTo = null; frozenPos = null
             }
         },
     ) {
         widthPx = size.width
         val w = size.width
         val g = geometry(size.height, density.density)
-        fun x(t: Long) = w / 2 + (t - positionMs) / mpp
-        val from = positionMs - w / 2 * mpp
-        val to = positionMs + w / 2 * mpp
+        val ref = frozenPos ?: positionMs
+        fun x(t: Long) = w / 2 + (t - ref) / mpp
+        val from = ref - w / 2 * mpp
+        val to = ref + w / 2 * mpp
         // Règle des heures.
         val steps = listOf(1_000L, 2_000L, 5_000L, 10_000L, 30_000L, 60_000L, 120_000L, 300_000L, 600_000L)
         val step = steps.firstOrNull { it / mpp >= 70 * density.density } ?: 600_000L
@@ -889,11 +918,16 @@ private fun StudioTimeline(
             val rejected = v.entry.kind == IndexEntry.Kind.REJECTED
             val top = if (rejected) g.annTop + 2 else g.wavesTop + 3 + (lanes[v.entry.name] ?: 0) * (laneH + 2)
             val h = if (rejected) (g.annBottom - g.annTop - 4).coerceAtMost(8 * density.density) else laneH
-            drawRoundRect(if (rejected) CGrey else CKept, Offset(a, top), Size((b - a).coerceAtLeast(3f), h), CornerRadius(4 * density.density))
+            drawRoundRect(if (rejected) CRej else CKept, Offset(a, top), Size((b - a).coerceAtLeast(3f), h), CornerRadius(4 * density.density))
             if (!rejected) {
                 surfers[v.entry.name]?.let { drawRect(surferColor(it), Offset(a, top), Size(b - a, 4 * density.density)) }
-                if (b - a > 18 * density.density) {
-                    val txt = "${numberOf(v)}" + (surfers[v.entry.name]?.takeIf { b - a > 70 * density.density }?.let { " · $it" } ?: "")
+                if (b - a > 14 * density.density) {
+                    val who = surfers[v.entry.name]
+                    val txt = when {
+                        who == null -> "?"
+                        b - a > (who.length * 7 + 12) * density.density -> who
+                        else -> who.split(' ', '-').filter { it.isNotEmpty() }.joinToString("") { it.take(1) }.take(2).uppercase().let { if (it.length < 2) who.take(2) else it }
+                    }
                     bold.color = 0xFF05231C.toInt()
                     drawContext.canvas.nativeCanvas.save()
                     drawContext.canvas.nativeCanvas.clipRect(a, top, b, top + h)
@@ -914,9 +948,10 @@ private fun StudioTimeline(
         val xs = x(0); val xe = x(totalMs)
         if (xs > 0) drawRect(Color(0x66000000), Offset.Zero, Size(xs, size.height))
         if (xe < w) drawRect(Color(0x66000000), Offset(xe, 0f), Size(w - xe, size.height))
-        // Tête de lecture.
-        drawRect(SurfColors.Aqua, Offset(w / 2 - density.density, 2f), Size(2 * density.density, size.height))
-        drawPath(Path().apply { moveTo(w / 2 - 7 * density.density, 0f); lineTo(w / 2 + 7 * density.density, 0f); lineTo(w / 2, 8 * density.density); close() }, SurfColors.Aqua)
+        // Tête de lecture (au centre, sauf pendant le glissement d'une poignée où elle suit l'image montrée).
+        val xp = x(positionMs)
+        drawRect(SurfColors.Aqua, Offset(xp - density.density, 2f), Size(2 * density.density, size.height))
+        drawPath(Path().apply { moveTo(xp - 7 * density.density, 0f); lineTo(xp + 7 * density.density, 0f); lineTo(xp, 8 * density.density); close() }, SurfColors.Aqua)
     }
 }
 
@@ -974,6 +1009,7 @@ private fun SelectedCard(w: SWave, st: WaveState, number: Int, who: String?, ses
             (if (st == WaveState.REJECTED) "Rejetée" else "Vague $number") + " · ${clockOf(sessionStartMs + w.entry.startMs)} · ${durationLabel(w.entry.endMs - w.entry.startMs)}" + (who?.let { " · $it" } ?: ""),
             color = if (st == WaveState.REJECTED) SurfColors.Muted else SurfColors.Foam, fontSize = 16.sp, fontWeight = FontWeight.Bold,
         )
+        if (st != WaveState.REJECTED) Text("Tire les poignées blanches pour régler le début et la fin : la vidéo suit ton doigt.", color = SurfColors.Muted, fontSize = 12.sp)
         if (!w.exact) Text("Position approximative (à la minute près)", color = SurfColors.Muted, fontSize = 11.sp)
     }
 }
@@ -1007,7 +1043,7 @@ private fun Pill(text: String, enabled: Boolean = true, onClick: () -> Unit) {
 }
 
 /** Deux couleurs seulement : vert pour une vague (gardée par l'appli, validée ou ajoutée), gris pour une rejetée. */
-private fun colorOfState(s: WaveState) = if (s == WaveState.REJECTED) CGrey else CKept
+private fun colorOfState(s: WaveState) = if (s == WaveState.REJECTED) CRej else CKept
 
 @Composable
 private fun WaveListSheet(
