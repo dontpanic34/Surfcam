@@ -204,6 +204,8 @@ fun ReviewStudioScreen(
     var positionMs by remember { mutableLongStateOf(0L) }
     var playing by remember { mutableStateOf(false) }
     var speed by remember { mutableFloatStateOf(2f) }
+    /** Image demandée pendant un défilement au doigt (null hors défilement). */
+    var scrubTarget by remember { mutableStateOf<Long?>(null) }
 
     fun seek(ms: Long, exact: Boolean = true) {
         if (prefix.size < 2) return
@@ -252,7 +254,7 @@ fun ReviewStudioScreen(
     LaunchedEffect(player, prefix) {
         while (true) {
             val i = player.currentMediaItemIndex
-            if (i in 0 until prefix.size - 1) positionMs = prefix[i] + player.currentPosition.coerceAtLeast(0)
+            if (i in 0 until prefix.size - 1 && scrubTarget == null) positionMs = prefix[i] + player.currentPosition.coerceAtLeast(0)
             playing = player.isPlaying
             val s = latestSel.value
             // La lecture a dépassé la vague sélectionnée : la sélection se ferme.
@@ -456,6 +458,18 @@ fun ReviewStudioScreen(
     }
 
     var mpp by remember { mutableFloatStateOf(prefs.getFloat("zoom", 30f)) }
+    // Défilement au doigt : l'image exacte est demandée au lecteur, au plus une dizaine de fois par seconde (une demande plus
+    // récente remplace l'ancienne), comme sur la barre d'un lecteur vidéo.
+    LaunchedEffect(prefix) {
+        var sent: Long? = null
+        while (true) {
+            val t = scrubTarget
+            if (t != null && t != sent) { seek(t, true); sent = t }
+            if (t == null) sent = null
+            delay(90)
+        }
+    }
+    val screenPx = with(androidx.compose.ui.platform.LocalDensity.current) { LocalConfiguration.current.screenWidthDp.dp.toPx() }
     val timeline: @Composable () -> Unit = {
         Column(Modifier.fillMaxWidth()) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -473,10 +487,19 @@ fun ReviewStudioScreen(
                 selected = sel, hold = holdFrom?.first, seen = emptyList(), parts = data?.parts.orEmpty(), prefix = prefix, adjusting = sel != null && stateOf(sel) != WaveState.REJECTED,
                 sessionStartMs = sessionStartMs, height = if (landscape) 118.dp else 168.dp, library = library,
                 onScrub = { ms, exact ->
-                    player.pause(); seek(ms, exact)
+                    player.pause()
+                    if (exact) { scrubTarget = null; seek(ms, true) } else { scrubTarget = ms; positionMs = ms.coerceIn(0, (totalMs - 1).coerceAtLeast(0)) }
                     sel?.let { w -> if (exact && (ms < w.entry.startMs - 5_000 || ms > w.entry.endMs + 5_000)) { selected = null; panel = null } }
                 },
-                onSelect = { w -> selected = w?.entry?.name; panel = null; if (w != null) seek(w.entry.startMs - 1_000) },
+                onHandleEnd = { ms -> scrubTarget = null; seek(ms, true) },
+                onSelect = { w ->
+                    selected = w?.entry?.name; panel = null
+                    if (w != null) {
+                        // Zoom sur la vague : elle occupe environ 60 % de la largeur, pour régler ses bornes avec précision.
+                        mpp = ((w.entry.endMs - w.entry.startMs + 2_000) / (0.6f * screenPx)).coerceIn(5f, totalMs / 200f + 1f)
+                        seek(w.entry.startMs - 1_000)
+                    }
+                },
                 onBounds = { w, s, e -> if (!busy) saveBounds(s, e, w, takeoffOf(w).takeIf { it in s..e }) },
                 onTakeoff = { w, t -> prefs.edit().putLong("to_${w.entry.name}", t).apply(); takeoffVersion++; setVerified(w.entry.name); log("TAKE-OFF · ${w.entry.name} · $t ms"); say("Take-off placé à ${clockOf(sessionStartMs + t)}") },
             )
@@ -740,6 +763,7 @@ private fun StudioTimeline(
     onTakeoff: (SWave, Long) -> Unit,
     adjusting: Boolean = false,
     library: VideoLibrary? = null,
+    onHandleEnd: (Long) -> Unit = {},
 ) {
     val context = LocalContext.current
     val density = androidx.compose.ui.platform.LocalDensity.current
@@ -755,6 +779,7 @@ private fun StudioTimeline(
     val takeoffU = rememberUpdatedState(onTakeoff)
     val zoomU = rememberUpdatedState(onZoom)
     val takeoffOfU = rememberUpdatedState(takeoffOf)
+    val handleEndU = rememberUpdatedState(onHandleEnd)
     val adjustingU = rememberUpdatedState(adjusting)
     val waveThumbs = remember { mutableStateMapOf<String, ImageBitmap>() }
     LaunchedEffect(waves.map { it.video.key }) {
@@ -892,7 +917,7 @@ private fun StudioTimeline(
                     }
                     mode == "to" -> dragTo?.let { takeoffU.value(s!!, it) }
                 }
-                if (mode == "start" || mode == "end") scrubU.value((dragStart ?: dragEnd) ?: pos.value, false)
+                if (mode == "start" || mode == "end") handleEndU.value((dragStart ?: dragEnd) ?: pos.value)
                 dragStart = null; dragEnd = null; dragTo = null; frozenPos = null
             }
         },
@@ -970,6 +995,15 @@ private fun StudioTimeline(
                 val tw = bold.measureText(txt)
                 drawRoundRect(Color(0xB3000000), Offset(a + 4 * density.density, top + h - 18 * density.density), Size(tw + 8 * density.density, 15 * density.density), CornerRadius(4 * density.density))
                 drawContext.canvas.nativeCanvas.drawText(txt, a + 8 * density.density, top + h - 7 * density.density, bold)
+            }
+            if (isSel && (dragStart != null || dragEnd != null)) {
+                val t = dragStart ?: dragEnd!!
+                val xx = if (dragStart != null) a else b
+                val txt = java.text.SimpleDateFormat("HH:mm:ss.S", java.util.Locale.FRANCE).format(java.util.Date(sessionStartMs + t))
+                bold.color = android.graphics.Color.BLACK
+                val tw = bold.measureText(txt)
+                drawRoundRect(SurfColors.Foam, Offset(xx - tw / 2 - 6 * density.density, g.rulerBottom - 14 * density.density), Size(tw + 12 * density.density, 16 * density.density), CornerRadius(4 * density.density))
+                drawContext.canvas.nativeCanvas.drawText(txt, xx - tw / 2, g.rulerBottom - 2 * density.density, bold)
             }
             if (isSel && adjusting) for (xx in listOf(a, b)) {
                 drawRoundRect(SurfColors.Foam, Offset(xx - 7 * density.density, top - 4 * density.density), Size(14 * density.density, h + 8 * density.density), CornerRadius(5 * density.density))
