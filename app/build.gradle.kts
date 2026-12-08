@@ -10,12 +10,12 @@ android {
     }
 
     defaultConfig {
-        // Identifiant distinct pendant la refonte : « SurfCam 2 » s'installe à côté de l'appli actuelle sans la remplacer.
-        applicationId = "com.surfcam.app2"
+        // SurfCam 3 (refonte de l'interface) : identifiant distinct, elle s'installe à côté de SurfCam V2 sans la remplacer.
+        applicationId = "com.surfcam.app3"
         minSdk = 31
         targetSdk = 37
         versionCode = 1
-        versionName = "2.0.0-refonte"
+        versionName = "3.0.0"
 
         // Le modèle d'analyse n'est fourni que pour les téléphones 64 bits (le Pixel en est un).
         ndk {

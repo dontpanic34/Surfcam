@@ -53,7 +53,12 @@ class MainActivity : ComponentActivity() {
             var adjustClip by rememberSaveable { mutableStateOf<String?>(null) }
             var adjustFrom by rememberSaveable { mutableStateOf("mine") }
             val library = remember { VideoLibrary(applicationContext) }
+            // SurfCam 3 : état des onglets (gardé pendant qu'un écran plein, comme la caméra ou le tri, est ouvert).
+            val shell = remember { ShellState() }
+            // Sous-écran de la bibliothèque ouvert directement depuis les nouvelles pages (revue, film, lecteur, ménage).
+            var libraryStart by remember { mutableStateOf<LibraryStart?>(null) }
             BackHandler(enabled = showLibrary) { showLibrary = false }
+            BackHandler(enabled = libraryStart != null) { libraryStart = null }
             val enginePhase by engine.state.collectAsStateWithLifecycle()
             // Arrêt automatique faute de place (ou de batterie) : on laisse 3 s pour refermer les fichiers et afficher la raison,
             // puis l'appli se ferme (l'écran restait allumé sinon). Une demande vieille de plus de 5 min est ignorée.
@@ -80,8 +85,8 @@ class MainActivity : ComponentActivity() {
                 }
             }
             // La bibliothèque et le lecteur suivent l'orientation du téléphone ; l'écran caméra reste en paysage (trépied).
-            LaunchedEffect(showLibrary, showGimbal, showCamera, showRejects, showMine) {
-                requestedOrientation = if (showLibrary || showGimbal || showRejects || showMine || !showCamera) ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            LaunchedEffect(showLibrary, showGimbal, showCamera, showRejects, showMine, libraryStart) {
+                requestedOrientation = if (libraryStart != null || showLibrary || showGimbal || showRejects || showMine || !showCamera) ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
             }
             if (showGimbal) {
                 GimbalScreen(onBack = { showGimbal = false })
@@ -105,6 +110,17 @@ class MainActivity : ComponentActivity() {
                 })
                 return@setContent
             }
+            libraryStart?.let { start ->
+                val phase by engine.state.collectAsStateWithLifecycle()
+                LibraryScreen(
+                    library = library,
+                    learning = engine.learning,
+                    sessionRunning = phase.phase == Phase.RUNNING || phase.phase == Phase.STARTING,
+                    onBack = { libraryStart = null },
+                    start = start,
+                )
+                return@setContent
+            }
             if (showLibrary) {
                 val phase by engine.state.collectAsStateWithLifecycle()
                 LibraryScreen(
@@ -123,7 +139,8 @@ class MainActivity : ComponentActivity() {
                 return@setContent
             }
             if (!showCamera) {
-                HomeScreen(
+                AppShell(
+                    shell = shell,
                     engine = engine,
                     options = options,
                     onOptionsChange = {
@@ -137,10 +154,11 @@ class MainActivity : ComponentActivity() {
                         crash = null
                     },
                     onOpenCamera = { showCamera = true },
-                    onOpenLibrary = { showLibrary = true },
                     onOpenGimbal = { showGimbal = true },
                     onOpenRejects = { showRejects = true },
                     onOpenMine = { showMine = true },
+                    onOpenLibrary = { showLibrary = true },
+                    onLibrary = { libraryStart = it },
                 )
                 return@setContent
             }

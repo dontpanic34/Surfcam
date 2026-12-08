@@ -2,6 +2,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.CAMERA" />
+    <!-- Voir aussi les vidéos filmées par SurfCam V2 (même dossier Movies/SurfCam). -->
+    <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.BLUETOOTH_SCAN" android:usesPermissionFlags="neverForLocation" />
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
@@ -19,7 +21,7 @@
         android:name=".SurfCamApp"
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
-        android:label="SurfCam"
+        android:label="SurfCam 3"
         android:theme="@android:style/Theme.Material.NoActionBar">
 
         <activity

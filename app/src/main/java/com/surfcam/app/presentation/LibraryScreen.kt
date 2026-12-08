@@ -105,6 +105,18 @@ private class PlayRequest(
 /** Le montage ouvert : les vagues proposées (dans l'ordre du temps) et son identité pour retenir les choix. */
 private class MontageRequest(val id: String, val title: String, val keys: List<String>)
 
+/**
+ * Ouverture directe d'un sous-écran de la bibliothèque (SurfCam 3) : la revue d'une session, un film, le lecteur ou « Faire
+ * de la place ». Quand ce sous-écran se ferme, la bibliothèque rend la main (onBack) au lieu d'afficher sa propre liste.
+ */
+sealed interface LibraryStart {
+    /** Revue de la session filmée qui commence à [sessionStartMs] (même calcul que la bibliothèque). */
+    data class Review(val sessionStartMs: Long) : LibraryStart
+    data class Montage(val id: String, val title: String, val keys: List<String>) : LibraryStart
+    data class Play(val keys: List<String>, val startKey: String, val autoAdvance: Boolean = false) : LibraryStart
+    data object Cleanup : LibraryStart
+}
+
 /** Une session d'un jour : filmée en entier ([group] non nul) ou reconstituée à partir de vagues proches. */
 private class DaySession(
     val startMs: Long,
@@ -125,10 +137,10 @@ private fun clock(ms: Long): String {
     return "${t.hour} h ${"%02d".format(t.minute)}"
 }
 
-private fun startOf(video: LibraryVideo): Long =
+internal fun startOf(video: LibraryVideo): Long =
     VideoNaming.parse(video.name)?.dateTime?.toInstant()?.toEpochMilli() ?: (video.modifiedMs - video.durationMs)
 
-private fun infoOf(video: LibraryVideo): MediaInfo {
+internal fun infoOf(video: LibraryVideo): MediaInfo {
     val parsed = VideoNaming.parse(video.name)
     val kind = when {
         parsed?.isMontage == true || video.name.contains("Film des vagues") -> MediaInfo.Kind.MONTAGE
@@ -223,6 +235,8 @@ fun LibraryScreen(
     /** Nom (sans .mp4) d'une vague à ouvrir directement en ajustement, gardée ou rejetée. */
     adjustClip: String? = null,
     onAdjustClosed: () -> Unit = {},
+    /** Sous-écran à ouvrir directement ; null = la bibliothèque complète, comme avant. */
+    start: LibraryStart? = null,
 ) {
     var videos by remember { mutableStateOf<List<LibraryVideo>>(emptyList()) }
     var loaded by remember { mutableStateOf(false) }
@@ -231,7 +245,7 @@ fun LibraryScreen(
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     // « Faire de la place » ouvert, et les fausses alertes qu'il propose (elles ne sont pas dans la liste principale).
-    var cleanup by remember { mutableStateOf(false) }
+    var cleanup by remember { mutableStateOf(start is LibraryStart.Cleanup) }
     var cleanupRejects by remember { mutableStateOf<List<LibraryVideo>>(emptyList()) }
     // Progression des copies et des assemblages en cours (0 à 1).
     val copying = remember { mutableStateMapOf<String, Float>() }
@@ -249,10 +263,10 @@ fun LibraryScreen(
         message = if (result.resultCode == android.app.Activity.RESULT_OK) "Supprimé." else "Suppression annulée : ces fichiers sont gardés."
         scope.launch { videos = withContext(Dispatchers.IO) { library.list() } }
     }
-    var request by remember { mutableStateOf<PlayRequest?>(null) }
-    var montage by remember { mutableStateOf<MontageRequest?>(null) }
+    var request by remember { mutableStateOf((start as? LibraryStart.Play)?.let { PlayRequest(it.keys, it.startKey, it.autoAdvance) }) }
+    var montage by remember { mutableStateOf((start as? LibraryStart.Montage)?.let { MontageRequest(it.id, it.title, it.keys) }) }
     // Session ouverte en revue (heure de début), voir SessionReviewScreen.
-    var review by remember { mutableStateOf<Long?>(null) }
+    var review by remember { mutableStateOf((start as? LibraryStart.Review)?.sessionStartMs) }
     // Accueil en calendrier ; l'ancienne liste (recherche, filtres, sélection) reste accessible par « Liste détaillée ».
     var oldList by remember { mutableStateOf(false) }
     var reviewEdit by remember { mutableStateOf<String?>(null) }
@@ -400,6 +414,24 @@ fun LibraryScreen(
         } else onAdjustClosed()
     }
 
+    // Ouverture directe (SurfCam 3) : on attend la liste des vidéos avant d'ouvrir le sous-écran, puis on rend la main dès
+    // qu'il est refermé.
+    if (start != null) {
+        LaunchedEffect(Unit) {
+            if (start is LibraryStart.Cleanup) cleanupRejects = withContext(Dispatchers.IO) { library.listRejected() }
+        }
+        val subOpen = request != null || montage != null || review != null || cleanup || montageAfterReview != null
+        LaunchedEffect(subOpen, loaded) { if (loaded && !subOpen) onBack() }
+        if (!loaded || !subOpen) {
+            SurfCamTheme {
+                Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text("Chargement…", color = SurfColors.Muted) }
+                }
+            }
+            return
+        }
+    }
+
     val current = request
     if (current != null) {
         val list = current.keys.mapNotNull { byKey[it] }
@@ -495,6 +527,10 @@ fun LibraryScreen(
     }
 
     val reviewGroup = review?.let { r -> grouping.sessions.firstOrNull { it.startMs == r } }
+    // Session demandée introuvable (supprimée entre-temps) : on referme au lieu d'afficher la bibliothèque.
+    if (start != null && review != null && reviewGroup == null && montage == null && request == null) {
+        LaunchedEffect(review) { review = null }
+    }
     if (reviewGroup != null) {
         val pieces = reviewGroup.parts.sortedBy { it.partNumber }.mapNotNull { byKey[it.key] }
         val film = reviewGroup.film?.let { byKey[it.key] }
@@ -540,6 +576,11 @@ fun LibraryScreen(
             return
         }
         review = null
+    }
+    // Ouverture directe : rien d'autre à montrer (vidéo ou session disparue) ; on referme sans afficher la bibliothèque.
+    if (start != null) {
+        SurfCamTheme { Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {} }
+        return
     }
 
     // Toutes les vagues (chapitres de session ou vagues seules), les films de vagues et les sessions.

@@ -1,27 +1,24 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Icône SurfCam : un objectif (anneau clair) dans lequel roule une vague, et le point rouge d'enregistrement. -->
+<!-- Icône SurfCam 3 : sur fond turquoise, une vague qui déroule dans les coins d'un viseur, et le soleil. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- La vague, découpée par le rond de l'objectif -->
-    <group>
-        <clip-path android:pathData="M54,32 A22,22 0 1,0 54,76 A22,22 0 1,0 54,32 Z" />
-        <path
-            android:fillColor="#3CC8B4"
-            android:pathData="M28,58 C36,47 45,47 53,56 C61,65 69,64 82,51 L82,82 L28,82 Z" />
-        <path
-            android:fillColor="#1F8F86"
-            android:pathData="M28,67 C38,59 46,61 54,67 C62,73 70,71 82,62 L82,82 L28,82 Z" />
-    </group>
-    <!-- L'anneau de l'objectif -->
     <path
-        android:strokeColor="#EEF4F6"
-        android:strokeWidth="5"
-        android:pathData="M54,30 A24,24 0 1,0 54,78 A24,24 0 1,0 54,30 Z" />
-    <!-- Le point rouge d'enregistrement -->
+        android:strokeColor="#0A151C"
+        android:strokeWidth="4"
+        android:strokeLineCap="round"
+        android:pathData="M28,40 L28,32 L36,32 M72,32 L80,32 L80,40 M80,68 L80,76 L72,76 M36,76 L28,76 L28,68" />
     <path
-        android:fillColor="#FF5A52"
-        android:pathData="M72,31.5 A5.5,5.5 0 1,0 72,42.5 A5.5,5.5 0 1,0 72,31.5 Z" />
+        android:fillColor="#0A151C"
+        android:pathData="M33,70 C36,57 45,45 58,44 C69,43 76,51 73,59 C70,66 61,66 59,60 C63,61 66,58 65,55 C63,50 55,50 50,56 C46,61 45,66 45,70 Z" />
+    <path
+        android:strokeColor="#0A151C"
+        android:strokeWidth="3"
+        android:strokeLineCap="round"
+        android:pathData="M36,70 L72,70" />
+    <path
+        android:fillColor="#F1F4F5"
+        android:pathData="M71,36 A4,4 0 1,0 71,44 A4,4 0 1,0 71,36 Z" />
 </vector>

@@ -10,16 +10,16 @@ import androidx.compose.ui.unit.dp
 
 /** Palette sombre : lisible en plein soleil, et économe en batterie sur écran OLED. */
 object SurfColors {
-    val Night = Color(0xFF0A1219)
-    val Deep = Color(0xFF121D27)
-    val Card = Color(0xFF1A2936)
-    val Line = Color(0xFF26394A)
-    val Aqua = Color(0xFF3CC8B4)
-    val OnAqua = Color(0xFF04211D)
-    val Foam = Color(0xFFEEF4F6)
-    val Muted = Color(0xFF8A9EAB)
+    val Night = Color(0xFF0A151C)
+    val Deep = Color(0xFF111F28)
+    val Card = Color(0xFF172630)
+    val Line = Color(0xFF243746)
+    val Aqua = Color(0xFF55D6B2)
+    val OnAqua = Color(0xFF05231C)
+    val Foam = Color(0xFFF1F4F5)
+    val Muted = Color(0xFF8FA3AF)
     val Ok = Color(0xFF46D39A)
-    val Warn = Color(0xFFFFC24D)
+    val Warn = Color(0xFFDDB36C)
     val Alert = Color(0xFFFF5A52)
     val Info = Color(0xFF6FB7FF)
 }

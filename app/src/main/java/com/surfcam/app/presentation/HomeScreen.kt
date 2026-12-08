@@ -88,6 +88,10 @@ fun HomeScreen(
     onOpenGimbal: () -> Unit,
     onOpenRejects: () -> Unit = {},
     onOpenMine: () -> Unit = {},
+    /** SurfCam 3 : la roue dentée ouvre la page Réglages au lieu des réglages de tournage. */
+    onOpenSettings: (() -> Unit)? = null,
+    /** SurfCam 3 : les vidéos et l'export ont leurs onglets ; l'accueil ne garde que ce qui sert à filmer. */
+    showAfterSession: Boolean = true,
 ) {
     val state by engine.state.collectAsStateWithLifecycle()
     val running = state.phase == Phase.RUNNING || state.phase == Phase.STARTING
@@ -246,7 +250,7 @@ fun HomeScreen(
                         }
                         Text("SurfCam", color = SurfColors.Foam, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
                     }
-                    RoundButton(40.dp, onClick = { showSettings = true }) { tint ->
+                    RoundButton(48.dp, onClick = { if (onOpenSettings != null) onOpenSettings() else showSettings = true }) { tint ->
                         drawCircle(tint, radius = 5.dp.toPx(), center = center, style = Stroke(3.dp.toPx()))
                         for (k in 0 until 8) {
                             val a = k * (Math.PI / 4).toFloat()
@@ -344,12 +348,12 @@ fun HomeScreen(
                 if (running) {
                     BigButton("Retourner à la caméra", "Session en cours", enabled = true, onClick = onOpenCamera)
                 } else {
-                    BigButton(if (leveling) "Redressement du gimbal…" else "Filmer", "$qualityName · tout le monde · $gimbalName", enabled = !leveling, onClick = { if (external && (storageChecking || storageProblem != null)) showSdBlock = true else openCamera() })
+                    BigButton(if (leveling) "Redressement du gimbal…" else if (showAfterSession) "Filmer" else "Préparer la session", "$qualityName · tout le monde · $gimbalName", enabled = !leveling, onClick = { if (external && (storageChecking || storageProblem != null)) showSdBlock = true else openCamera() })
                     notice?.let { Text(it, color = SurfColors.Warn, fontSize = 12.sp) }
                 }
 
-                Heading("Après la session")
-                ListCard {
+                if (showAfterSession) Heading("Après la session")
+                if (showAfterSession) ListCard {
                     ListRow("Mes vidéos", if (videoCount == 0) "Rien d'enregistré pour l'instant" else "Vagues, sessions", if (videoCount > 0) "$videoCount ›" else "›", onClick = onOpenLibrary)
                     if (!running && rejectCount > 0) ListRow("Vagues rejetées", "Récupérer les bonnes", "$rejectCount ›", onClick = onOpenRejects)
                     if (!running) ListRow("Exporter une journée", "Vers le dossier choisi (Drive)", "›", onClick = { showExportAll = true })
@@ -491,7 +495,7 @@ private fun Segmented(items: List<Triple<String, String, String>>, selected: Str
  * déjà présent et complet dans le dossier n'est pas renvoyé.
  */
 @Composable
-private fun ExportDayDialog(exporter: com.surfcam.app.data.library.Exporter, onClose: () -> Unit) {
+internal fun ExportDayDialog(exporter: com.surfcam.app.data.library.Exporter, onClose: () -> Unit) {
     val appContext = LocalContext.current
     val scope = rememberCoroutineScope()
     var folder by remember { mutableStateOf(exporter.folderLabel()) }

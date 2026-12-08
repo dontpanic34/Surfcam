@@ -82,11 +82,18 @@ fun MontageScreen(
         mutableStateListOf<String>().also { list ->
             // Les vagues cochées gardent leur coche après un ajustement (le clip recoupé a un nouveau nom).
             val saved = prefs.getStringSet(montageId, null)?.map { com.surfcam.app.data.library.ClipReplacements.currentName(it) + ".mp4" }?.toSet()
-            list.addAll(saved ?: ordered.filter { VideoNaming.parse(it.name)?.reframed != true }.map { it.name })
+            val defaults = ordered.filter { VideoNaming.parse(it.name)?.reframed != true }.map { it.name }
+            // Vagues apparues depuis la dernière ouverture (analyse de nuit, surfeur attribué) : cochées d'office.
+            val seen = prefs.getStringSet("vues_$montageId", null)?.map { com.surfcam.app.data.library.ClipReplacements.currentName(it) + ".mp4" }?.toSet()
+            list.addAll(saved?.let { sv -> sv + (if (seen != null) defaults.filter { it !in seen } else emptyList()) } ?: defaults)
         }
     }
     fun persist() {
-        prefs.edit().putStringSet(montageId, included.toSet()).apply()
+        prefs.edit().putStringSet(montageId, included.toSet()).putStringSet("vues_$montageId", ordered.map { it.name }.toSet()).apply()
+    }
+    // Retient les vagues proposées dès l'ouverture, pour reconnaître les nouvelles la prochaine fois.
+    androidx.compose.runtime.LaunchedEffect(montageId) {
+        if (prefs.getStringSet(montageId, null) != null) persist()
     }
     // Le film créé (un seul fichier) : retenu par montage pour le retrouver en rouvrant cet écran.
     var film by remember { mutableStateOf<LibraryVideo?>(null) }
