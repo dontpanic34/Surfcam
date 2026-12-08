@@ -524,6 +524,45 @@ class RecordingEngine(private val context: Context) {
      * Bouton « Mettre de niveau » : remet l'horizon à 0° avec le roulis du gimbal, tout de suite (aperçu ou session, jamais
      * pendant un clip). Le résultat s'affiche sur le viseur et s'écrit dans le rapport.
      */
+    /**
+     * Réglage manuel de l'horizon depuis l'écran de tournage : tourne l'horizon de l'image de [deltaDeg] (positif = sens
+     * inverse des aiguilles, comme ↺), par le réglage horizontal du gimbal. Le sens réel est vérifié avec le capteur de gravité
+     * sur les pas d'au moins 1° et appris. Jamais pendant un clip.
+     */
+    fun nudgeHorizon(deltaDeg: Float) {
+        if (_state.value.clipActive || levelingBusy) return
+        val link = com.surfcam.app.data.gimbal.GimbalHub.link(context)
+        if (!link.state.value.connected) {
+            _state.update { it.copy(message = "Gimbal non connecté : allume-le, attends qu'il soit relié, puis réessaie.") }
+            return
+        }
+        val prefs = context.getSharedPreferences("gimbal", Context.MODE_PRIVATE)
+        val leveler = com.surfcam.app.data.gimbal.HorizonLeveler(link, prefs)
+        val trim = deltaDeg / leveler.trimGain()
+        val learn = kotlin.math.abs(deltaDeg) >= 0.9f
+        val gravity = if (learn) com.surfcam.app.data.gimbal.GravityRoll(context, 0).also { it.start() } else null
+        levelScope.launch {
+            try {
+                if (gravity != null) kotlinx.coroutines.delay(250)
+                val before = gravity?.rollDeg
+                leveler.sendTrim(trim)
+                SessionLog.ev("niveau", "réglage manuel de l'horizon : %+.1f° (réglage gimbal %+.1f°)".format(deltaDeg, trim))
+                if (gravity != null && before != null) {
+                    kotlinx.coroutines.delay(1_100)
+                    val after = gravity.rollDeg ?: return@launch
+                    val moved = after - before
+                    if (kotlin.math.abs(moved) >= 0.3f * kotlin.math.abs(deltaDeg)) {
+                        val gain = (moved / trim).let { g -> if (kotlin.math.abs(g) < 0.3f) 0.3f * kotlin.math.sign(g) else g.coerceIn(-2f, 2f) }
+                        prefs.edit().putFloat("trimGain", gain).apply()
+                        if ((moved > 0) != (deltaDeg > 0)) SessionLog.ev("niveau", "le gimbal a tourné dans l'autre sens : sens corrigé pour la suite")
+                    }
+                }
+            } finally {
+                gravity?.stop()
+            }
+        }
+    }
+
     fun levelNow(rotationDegrees: Int) {
         if (_state.value.clipActive || levelingBusy) return
         if (!com.surfcam.app.data.gimbal.GimbalHub.hasSavedGimbal(context)) {

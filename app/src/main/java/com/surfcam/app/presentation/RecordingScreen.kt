@@ -92,6 +92,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.launch
 import com.surfcam.app.data.engine.EngineState
 import com.surfcam.app.data.engine.Phase
 import com.surfcam.app.data.engine.RecordingEngine
@@ -221,6 +222,8 @@ private fun Viewfinder(engine: RecordingEngine, state: EngineState, hasCamera: B
     }
     var drawingPeak by remember { mutableStateOf(false) }
     var leveling by remember { mutableStateOf(false) }
+    val gimbalState by remember { com.surfcam.app.data.gimbal.GimbalHub.link(context) }.state.collectAsStateWithLifecycle()
+    val gimbalConnected = gimbalState.connected
     LaunchedEffect(leveling) { if (leveling) { delay(12_000); leveling = false } }
     LaunchedEffect(state.message) { if (state.message != null) leveling = false }
 
@@ -344,7 +347,7 @@ private fun Viewfinder(engine: RecordingEngine, state: EngineState, hasCamera: B
                     else -> SurfColors.Foam
                 },
             )
-            horizon?.takeIf { kotlin.math.abs(it) <= 30f }?.let { angle ->
+            if (!gimbalConnected) horizon?.takeIf { kotlin.math.abs(it) <= 30f }?.let { angle ->
                 InfoChip("Niveau " + "%+.1f°".format(angle).replace('.', ','), levelColor(angle))
             }
             device?.let { d ->
@@ -373,13 +376,6 @@ private fun Viewfinder(engine: RecordingEngine, state: EngineState, hasCamera: B
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             if (running && state.followNote.isNotEmpty()) InfoChip(state.followNote, SurfColors.Foam)
-            if (preview && notice == null && horizon?.let { kotlin.math.abs(it) > 1.5f && kotlin.math.abs(it) <= 30f } == true) {
-                Text(
-                    com.surfcam.app.data.gimbal.OsmoMobileLink.ROLL_ADVICE, color = SurfColors.Warn, fontSize = 12.sp, maxLines = 3,
-                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                    modifier = Modifier.clip(RoundedCornerShape(12.dp)).background(SurfColors.Night.copy(alpha = 0.9f)).padding(horizontal = 14.dp, vertical = 8.dp),
-                )
-            }
             notice?.let { (text, color) ->
                 Text(
                     text, color = color, fontSize = 13.sp, maxLines = 3, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
@@ -408,15 +404,20 @@ private fun Viewfinder(engine: RecordingEngine, state: EngineState, hasCamera: B
                     if (drawingPeak) drawingPeak = false else { engine.clearPeakZone(); drawingPeak = true }
                 }
             }
-            // Le gimbal ne se laisse pas commander en roulis (mesuré) : le bouton n'existe que si cela redevient possible.
-            if (com.surfcam.app.data.gimbal.OsmoMobileLink.ROLL_COMMAND_WORKS && !state.clipActive && !drawingPeak) {
-                ActionChip(if (leveling) "Mise à niveau…" else "Mettre de niveau", highlighted = false) {
-                    if (!leveling) {
-                        leveling = true
-                        engine.levelNow(rotationDegrees)
-                        haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
-                    }
-                }
+            // Horizon : ↺ / ↻ par pas de 1° ou 0,1° (appui long = répété), et « Auto » d'après le capteur de gravité.
+            if (gimbalConnected && !state.clipActive && !drawingPeak) {
+                HorizonControl(
+                    angle = horizon,
+                    busy = leveling,
+                    onNudge = { d -> engine.nudgeHorizon(d); haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove) },
+                    onAuto = {
+                        if (!leveling) {
+                            leveling = true
+                            engine.levelNow(rotationDegrees)
+                            haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                        }
+                    },
+                )
             }
             if (running) {
                 var talking by remember { mutableStateOf(false) }
@@ -448,6 +449,56 @@ private fun Viewfinder(engine: RecordingEngine, state: EngineState, hasCamera: B
             if (preview) ZoomPresets(state, engine)
         }
     }
+}
+
+/**
+ * Réglage de l'horizon sur l'écran de tournage : l'angle actuel au centre (vert quand c'est droit), ↺ / ↻ pour tourner l'image,
+ * le pas (1° ou 0,1°) et « Auto ». Un appui long sur une flèche répète le pas.
+ */
+@Composable
+private fun HorizonControl(angle: Float?, busy: Boolean, onNudge: (Float) -> Unit, onAuto: () -> Unit) {
+    var fine by remember { mutableStateOf(false) }
+    val step = if (fine) 0.1f else 1f
+    val shape = RoundedCornerShape(50)
+    Row(
+        Modifier.clip(shape).background(SurfColors.Night.copy(alpha = 0.82f)).border(1.dp, Color.White.copy(alpha = 0.16f), shape),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RepeatButton("↺", "Tourner l'horizon à gauche") { onNudge(step) }
+        val a = angle?.takeIf { kotlin.math.abs(it) <= 45f }
+        Text(
+            a?.let { "%+.1f°".format(it).replace('.', ',') } ?: "—",
+            color = a?.let { levelColor(it) } ?: SurfColors.Muted, fontSize = 14.sp, fontWeight = FontWeight.Bold,
+            modifier = Modifier.width(58.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+        )
+        RepeatButton("↻", "Tourner l'horizon à droite") { onNudge(-step) }
+        Text(
+            if (fine) "0,1°" else "1°", color = SurfColors.Foam, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.clip(shape).clickable { fine = !fine }.background(Color.White.copy(alpha = 0.10f)).padding(horizontal = 10.dp, vertical = 7.dp),
+        )
+        Text(
+            if (busy) "…" else "Auto", color = SurfColors.Aqua, fontSize = 13.sp, fontWeight = FontWeight.Bold,
+            modifier = Modifier.clip(shape).clickable(enabled = !busy, onClick = onAuto).padding(horizontal = 12.dp, vertical = 8.dp),
+        )
+    }
+}
+
+/** Bouton rond : un appui = une fois ; appui long = répété toutes les 0,25 s. */
+@Composable
+private fun RepeatButton(symbol: String, description: String, onStep: () -> Unit) {
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val latest = androidx.compose.runtime.rememberUpdatedState(onStep)
+    Box(
+        Modifier.size(44.dp).clip(CircleShape).pointerInput(Unit) {
+            detectTapGestures(onPress = {
+                latest.value()
+                val job = scope.launch { delay(450); while (true) { latest.value(); delay(250) } }
+                tryAwaitRelease()
+                job.cancel()
+            })
+        },
+        contentAlignment = Alignment.Center,
+    ) { Text(symbol, color = SurfColors.Foam, fontSize = 22.sp, fontWeight = FontWeight.Bold) }
 }
 
 /** Un bouton posé sur l'image : pastille sombre, texte clair ; claire quand l'action est en cours ou faite. */
