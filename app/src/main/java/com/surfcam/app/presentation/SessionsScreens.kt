@@ -1,5 +1,11 @@
 package com.surfcam.app.presentation
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import android.content.Intent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -213,6 +219,88 @@ fun SessionPage(ctx: S3Context, s: SessionSummary, onOpenRejects: () -> Unit, on
     val sessionTitle = "Session ${s3Clock(s.startMs)} → ${s3Clock(s.endMs)}"
     val waveKeys = s.waves.map { it.key }
 
+    // --- R7 : rejeu du journal de capteurs de la session --------------------------------------------------------------
+    val scope = rememberCoroutineScope()
+    val analysisKey = s.group?.startMs ?: s.startMs
+    val job by OfflineAnalysis.job.collectAsState()
+    val r7Clips = remember(job, ctx.videos, analysisKey) {
+        context.getSharedPreferences("r7", android.content.Context.MODE_PRIVATE).getStringSet("clips_$analysisKey", emptySet()).orEmpty()
+    }
+    var confirmKeepR7 by remember { mutableStateOf(false) }
+    var demoting by remember { mutableStateOf(false) }
+    var r7Busy by remember { mutableStateOf<String?>(null) }
+    var mismatch by remember { mutableStateOf<Pair<android.net.Uri, String>?>(null) }
+    val sources = remember(s, ctx.videos) {
+        val parts = s.group?.parts.orEmpty().sortedBy { it.partNumber }.mapNotNull { p -> ctx.videos.firstOrNull { it.key == p.key } }
+        parts.ifEmpty { listOfNotNull(s.group?.film?.let { f -> ctx.videos.firstOrNull { it.key == f.key } }) }
+    }
+    fun runR7(uri: android.net.Uri) {
+        r7Busy = "Rejeu du journal avec R7…"
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                try {
+                    context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { com.surfcam.app.domain.analysis.JournalReplay.replay(it) }
+                } catch (e: Exception) { null }
+            }
+            r7Busy = null
+            when {
+                result == null -> ctx.shell.message = "Impossible de lire ce journal."
+                result.frames == 0 -> ctx.shell.message = "Ce fichier n'est pas un journal de capteurs SurfCam."
+                result.ranges.isEmpty() -> ctx.shell.message = "R7 ne trouve aucune vague dans ce journal (${result.frames} images)."
+                !OfflineAnalysis.startR7(context, sources, analysisKey, "${s3Clock(s.startMs)} → ${s3Clock(s.endMs)}", result.ranges.map { it.startUs to it.endUs }) ->
+                    ctx.shell.message = "Une analyse est déjà en cours : annule-la d'abord."
+                else -> ctx.shell.message = "R7 : ${s3Plural(result.ranges.size, "vague")} trouvée(s), découpage en cours."
+            }
+        }
+    }
+    // Le journal doit être celui de cette session : son nom porte l'heure du départ (« SurfCam-journal-2026-12-07_12h20 »).
+    fun checkJournal(uri: android.net.Uri) {
+        val name = try {
+            context.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+        } catch (_: Exception) { null } ?: ""
+        val stamp = Regex("""SurfCam-journal-(\d{4})-(\d{2})-(\d{2})_(\d{2})h(\d{2})""").find(name)?.groupValues?.drop(1)?.map { it.toInt() }
+        val at = stamp?.let { (y, mo, d, h, mi) -> java.time.ZonedDateTime.of(y, mo, d, h, mi, 0, 0, java.time.ZoneId.systemDefault()).toInstant().toEpochMilli() }
+        if (at != null && kotlin.math.abs(at - analysisKey) <= 3 * 60_000L) runR7(uri) else mismatch = uri to name
+    }
+    val pickJournal = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) checkJournal(uri) }
+    // Ranger les autres vagues dans « Vagues rejetées » : Android demande l'accord pour les fichiers créés par la V2.
+    var pendingDemote by remember { mutableStateOf<List<LibraryVideo>>(emptyList()) }
+    fun demoteNow(list: List<LibraryVideo>) {
+        demoting = true
+        scope.launch {
+            val moved = withContext(Dispatchers.IO) { list.count { v -> try { markNotWave(context, ctx.library, v) != null } catch (_: Exception) { false } } }
+            demoting = false
+            ctx.shell.message = if (moved == list.size) "${s3Plural(moved, "vague")} rangée(s) dans « Vagues rejetées »." else "$moved sur ${list.size} rangée(s) ; les autres n'ont pas pu être déplacées."
+            ctx.refresh()
+        }
+    }
+    val writeConsent = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { r ->
+        if (r.resultCode == android.app.Activity.RESULT_OK) demoteNow(pendingDemote) else ctx.shell.message = "Rien n'a été déplacé."
+        pendingDemote = emptyList()
+    }
+    fun keepOnlyR7() {
+        val others = s.waves.filter { it.name.removeSuffix(".mp4") !in r7Clips }
+        if (others.isEmpty()) return
+        try {
+            val sender = android.provider.MediaStore.createWriteRequest(context.contentResolver, others.map { it.uri }).intentSender
+            pendingDemote = others
+            writeConsent.launch(androidx.activity.result.IntentSenderRequest.Builder(sender).build())
+        } catch (_: Exception) {
+            demoteNow(others)
+        }
+    }
+    // Journal de cette session écrit par SurfCam 3 lui-même (dernière session) : pas besoin de le chercher.
+    val ownJournal = remember(analysisKey) {
+        context.getSharedPreferences("rapport", android.content.Context.MODE_PRIVATE).getString("journalUri", null)?.let { android.net.Uri.parse(it) }?.takeIf { u ->
+            val n = try {
+                context.contentResolver.query(u, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+            } catch (_: Exception) { null } ?: return@takeIf false
+            val st = Regex("""SurfCam-journal-(\d{4})-(\d{2})-(\d{2})_(\d{2})h(\d{2})""").find(n)?.groupValues?.drop(1)?.map { it.toInt() } ?: return@takeIf false
+            val at = java.time.ZonedDateTime.of(st[0], st[1], st[2], st[3], st[4], 0, 0, java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+            kotlin.math.abs(at - analysisKey) <= 3 * 60_000L
+        }
+    }
+
     fun review() {
         if (s.filmed) ctx.onLibrary(LibraryStart.Review(s.startMs))
         else if (s.waves.isNotEmpty()) ctx.onLibrary(LibraryStart.Play(waveKeys, waveKeys.first(), autoAdvance = true))
@@ -243,6 +331,25 @@ fun SessionPage(ctx: S3Context, s: SessionSummary, onOpenRejects: () -> Unit, on
             }
         }
         item { OfflineBanner() }
+        if (r7Clips.isNotEmpty()) item {
+            val others = s.waves.filter { it.name.removeSuffix(".mp4") !in r7Clips }
+            val mine = s.waves.count { it.name.removeSuffix(".mp4") in r7Clips }
+            Column(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(SurfColors.Deep).padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text("R7 a retenu ${s3Plural(mine, "vague")} dans cette session.", color = SurfColors.Foam, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                if (others.isNotEmpty()) {
+                    Text(
+                        "${s3Plural(others.size, "autre vague")} vien${if (others.size > 1) "nent" else "t"} de l'ancien détecteur ou de l'ancienne analyse.",
+                        color = SurfColors.Muted, fontSize = 13.sp,
+                    )
+                    S3Button("Garder seulement les vagues R7", Modifier.fillMaxWidth(), primary = true, enabled = !ctx.running && !demoting) { confirmKeepR7 = true }
+                } else {
+                    Text("La session ne contient plus que les vagues R7.", color = SurfColors.Ok, fontSize = 13.sp)
+                }
+            }
+        }
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 S3Button(if (s.filmed) "Revoir et trier" else "Revoir les vagues", Modifier.fillMaxWidth(), primary = true, enabled = s.filmed || s.waves.isNotEmpty()) { review() }
@@ -284,8 +391,8 @@ fun SessionPage(ctx: S3Context, s: SessionSummary, onOpenRejects: () -> Unit, on
                 })
                 if (s.filmed) S3Row("Enregistrement complet", "${s3Plural(s.files.size, "fichier")} · ${s3Size(s.files.sumOf { it.sizeBytes })}", onClick = { review() })
                 if (s.filmed) S3Row(
-                    "Retrouver les vagues manquées", if (OfflineAnalysis.running) "Une analyse est déjà en cours" else "SurfCam relit tout l'enregistrement",
-                    enabled = !OfflineAnalysis.running && !ctx.running, onClick = { confirmFind = true },
+                    "Retrouver les vagues avec R7", if (OfflineAnalysis.running) "Une analyse est en cours" else "Rejoue le journal de la session avec le détecteur actuel",
+                    enabled = !ctx.running, onClick = { confirmFind = true },
                 )
                 S3Row("Vagues rejetées", "Les fausses alertes, pour récupérer une bonne vague", onClick = onOpenRejects)
             }
@@ -342,23 +449,61 @@ fun SessionPage(ctx: S3Context, s: SessionSummary, onOpenRejects: () -> Unit, on
     }
 
     if (confirmFind) {
-        val parts = s.group?.parts.orEmpty().sortedBy { it.partNumber }.mapNotNull { p -> ctx.videos.firstOrNull { it.key == p.key } }
-        val sources = parts.ifEmpty { listOfNotNull(s.group?.film?.let { f -> ctx.videos.firstOrNull { it.key == f.key } }) }
-        val minutes = (sources.sumOf { it.durationMs } / 60_000L).toInt().coerceAtLeast(1)
+        val running = OfflineAnalysis.running
         AlertDialog(
             onDismissRequest = { confirmFind = false },
-            title = { Text("Retrouver les vagues manquées ?") },
-            text = { Text("SurfCam relit tout l'enregistrement ($minutes min) et crée un clip par vague trouvée. Compte environ $minutes min : branche le téléphone, tu peux verrouiller l'écran. Les vagues déjà enregistrées ne sont pas refaites.") },
-            confirmButton = {
-                TextButton(enabled = sources.isNotEmpty(), onClick = {
-                    confirmFind = false
-                    val existing = s.group?.waves.orEmpty().map { it.startMs to it.endMs }
-                    if (!OfflineAnalysis.start(context, sources, s.group?.startMs ?: s.startMs, "${s3Clock(s.startMs)} → ${s3Clock(s.endMs)}", existing)) {
-                        ctx.shell.message = "Analyse impossible : une autre est déjà en cours."
-                    }
-                }) { Text("Lancer l'analyse") }
+            title = { Text("Retrouver les vagues avec R7") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        "R7 rejoue le journal de capteurs de cette session : toutes les détections du tournage repassent dans le détecteur actuel. " +
+                            "Quelques secondes, puis chaque vague retenue est découpée dans l'enregistrement complet. Rien n'est supprimé.",
+                        fontSize = 14.sp,
+                    )
+                    if (ownJournal == null) Text(
+                        "Choisis le fichier « SurfCam-journal-${java.text.SimpleDateFormat("yyyy-MM-dd_HH'h'mm", java.util.Locale.US).format(java.util.Date(analysisKey))}.txt » " +
+                            "dans Téléchargements › SurfCam › Journaux.",
+                        fontSize = 14.sp, color = SurfColors.Aqua,
+                    )
+                    if (running) Text("Une analyse est en cours (ancienne méthode) : annule-la d'abord, ses clips ne sont créés qu'à la fin.", fontSize = 13.sp, color = SurfColors.Warn)
+                    if (running) S3Button("Annuler l'analyse en cours", Modifier.fillMaxWidth()) { OfflineAnalysis.cancel() }
+                }
             },
-            dismissButton = { TextButton(onClick = { confirmFind = false }) { Text("Annuler") } },
+            confirmButton = {
+                TextButton(enabled = !running && sources.isNotEmpty(), onClick = {
+                    confirmFind = false
+                    if (ownJournal != null) runR7(ownJournal) else pickJournal.launch(arrayOf("text/plain", "*/*"))
+                }) { Text(if (ownJournal != null) "Lancer R7" else "Choisir le journal") }
+            },
+            dismissButton = { TextButton(onClick = { confirmFind = false }) { Text("Fermer") } },
+        )
+    }
+
+    mismatch?.let { (uri, name) ->
+        AlertDialog(
+            onDismissRequest = { mismatch = null },
+            title = { Text("Ce journal correspond-il à la session ?") },
+            text = { Text("« ${name.ifBlank { "fichier choisi" }} » ne porte pas l'heure de départ de cette session (${s3Clock(analysisKey)}). Avec le mauvais journal, les vagues seraient découpées au mauvais endroit.") },
+            confirmButton = { TextButton(onClick = { mismatch = null; runR7(uri) }) { Text("Utiliser quand même") } },
+            dismissButton = { TextButton(onClick = { mismatch = null; pickJournal.launch(arrayOf("text/plain", "*/*")) }) { Text("En choisir un autre") } },
+        )
+    }
+
+    r7Busy?.let { AlertDialog(onDismissRequest = {}, title = { Text("R7") }, text = { Text(it) }, confirmButton = {}) }
+
+    if (confirmKeepR7) {
+        val others = s.waves.filter { it.name.removeSuffix(".mp4") !in r7Clips }
+        AlertDialog(
+            onDismissRequest = { confirmKeepR7 = false },
+            title = { Text("Garder seulement les vagues R7 ?") },
+            text = {
+                Text(
+                    "${s3Plural(others.size, "autre vague")} de cette session ${if (others.size > 1) "vont" else "va"} dans « Vagues rejetées ». Rien n'est supprimé : " +
+                        "tu pourras en récupérer une avec « C'est une vague ». Android va te demander l'autorisation pour les fichiers créés par la V2.",
+                )
+            },
+            confirmButton = { TextButton(onClick = { confirmKeepR7 = false; keepOnlyR7() }) { Text("Ranger les ${others.size}") } },
+            dismissButton = { TextButton(onClick = { confirmKeepR7 = false }) { Text("Annuler") } },
         )
     }
 

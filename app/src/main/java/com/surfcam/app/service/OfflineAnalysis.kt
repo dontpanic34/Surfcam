@@ -19,6 +19,9 @@ data class OfflineJob(
     val done: Boolean = false,
     /** Bilan ou erreur, affiché à la fin. */
     val result: String? = null,
+    /** Vagues retrouvées avec R7 (rejeu du journal) : noms des clips créés, sans « .mp4 ». Vide pour l'ancienne méthode. */
+    val r7Clips: List<String> = emptyList(),
+    val r7: Boolean = false,
 ) {
     /** Minutes restantes estimées d'après la vitesse observée ; null tant que la mesure est trop courte. */
     fun etaMinutes(nowMs: Long = System.currentTimeMillis()): Int? {
@@ -49,6 +52,24 @@ object OfflineAnalysis {
     }
 
     val running: Boolean get() = _job.value?.let { !it.done } == true
+
+    /**
+     * Découpe les passages trouvés par R7 en rejouant le journal de la session ([rangesUs] : débuts et fins en µs depuis le
+     * début de la partie 01). Les clips existants ne sont pas comptés : R7 refait toute la sélection de la session.
+     */
+    fun startR7(context: Context, parts: List<LibraryVideo>, sessionStartMs: Long, title: String, rangesUs: List<Pair<Long, Long>>): Boolean {
+        if (running || parts.isEmpty()) return false
+        cancelRequested = false
+        _job.value = OfflineJob(sessionStartMs, title, phase = "Création des clips R7", r7 = true)
+        val intent = Intent(context, OfflineAnalysisService::class.java)
+            .putExtra(OfflineAnalysisService.EXTRA_URIS, parts.map { it.uri.toString() }.toTypedArray())
+            .putExtra(OfflineAnalysisService.EXTRA_DURATIONS, parts.map { it.durationMs }.toLongArray())
+            .putExtra(OfflineAnalysisService.EXTRA_START_MS, sessionStartMs)
+            .putExtra(OfflineAnalysisService.EXTRA_TITLE, title)
+            .putExtra(OfflineAnalysisService.EXTRA_R7_RANGES, rangesUs.flatMap { listOf(it.first, it.second) }.toLongArray())
+        ContextCompat.startForegroundService(context, intent)
+        return true
+    }
 
     /**
      * Lance l'analyse des [parts] (dans l'ordre) d'une session commencée à [sessionStartMs].

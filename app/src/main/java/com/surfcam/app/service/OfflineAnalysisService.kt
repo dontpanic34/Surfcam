@@ -58,6 +58,10 @@ class OfflineAnalysisService : Service() {
 
             val cutter = ClipCutter(this)
             val parts = cutter.measure(uris, durations)
+            intent.getLongArrayExtra(EXTRA_R7_RANGES)?.let { flat ->
+                cutR7(cutter, parts, startMs, title, flat.toList().chunked(2).map { com.surfcam.app.domain.analysis.ClipRange(it[0], it[1]) })
+                return
+            }
             val analyzer = OfflineAnalyzer(this)
             val watcher = Thread {
                 while (!Thread.currentThread().isInterrupted) {
@@ -130,8 +134,38 @@ class OfflineAnalysisService : Service() {
         }
     }
 
-    private fun finish(startMs: Long, title: String, text: String) {
-        OfflineAnalysis.set(OfflineJob(startMs, title, phase = "Terminé", progress = 1f, done = true, result = text))
+    /** R7 : découpe chaque passage du rejeu en clip, sans comparer aux clips existants. */
+    private fun cutR7(cutter: ClipCutter, parts: List<com.surfcam.app.data.library.SessionPart>, startMs: Long, title: String, ranges: List<com.surfcam.app.domain.analysis.ClipRange>) {
+        val totalUs = parts.sumOf { it.durationUs }
+        val usable = ranges.map { com.surfcam.app.domain.analysis.ClipRange(it.startUs.coerceAtLeast(0L), minOf(it.endUs, totalUs)) }.filter { it.endUs - it.startUs >= 1_000_000L }
+        val library = VideoLibrary(this)
+        val taken = library.list().map { it.name.removeSuffix(".mp4") }.toMutableSet()
+        val created = ArrayList<String>()
+        var failure: String? = null
+        for ((i, r) in usable.withIndex()) {
+            if (OfflineAnalysis.cancelRequested) break
+            OfflineAnalysis.job.value?.let { OfflineAnalysis.set(it.copy(progress = i.toFloat() / usable.size.coerceAtLeast(1), found = usable.size)) }
+            notify("Vagues R7 : ${i + 1} sur ${usable.size}", i.toFloat() / usable.size.coerceAtLeast(1))
+            val clipStartMs = startMs + r.startUs / 1000
+            var number = 1
+            while (VideoNaming.clipName(clipStartMs, number) in taken) number++
+            val name = VideoNaming.clipName(clipStartMs, number)
+            val error = cutter.cut(parts, r.startUs, r.endUs, "$name.mp4")
+            if (error == null) { taken += name; created += name } else failure = error
+        }
+        val text = buildString {
+            append(if (OfflineAnalysis.cancelRequested) "R7 interrompu : " else "R7 : ")
+            append("${created.size} vague(s) découpée(s) dans la session $title.")
+            if (failure != null) append(" Un clip n'a pas pu être créé : $failure")
+        }
+        // Retenu pour la session : la page de session sait quelles vagues viennent de R7 (et ne les refait pas).
+        val prefs = getSharedPreferences("r7", Context.MODE_PRIVATE)
+        prefs.edit().putStringSet("clips_$startMs", (prefs.getStringSet("clips_$startMs", emptySet()).orEmpty() + created).toSet()).apply()
+        finish(startMs, title, text, created, r7 = true)
+    }
+
+    private fun finish(startMs: Long, title: String, text: String, r7Clips: List<String> = emptyList(), r7: Boolean = false) {
+        OfflineAnalysis.set(OfflineJob(startMs, title, phase = "Terminé", progress = 1f, done = true, result = text, r7Clips = r7Clips, r7 = r7))
         getSystemService(NotificationManager::class.java).notify(
             DONE_NOTIFICATION_ID,
             Notification.Builder(this, CHANNEL_ID)
@@ -182,6 +216,7 @@ class OfflineAnalysisService : Service() {
         const val EXTRA_START_MS = "start_ms"
         const val EXTRA_TITLE = "title"
         const val EXTRA_EXISTING = "existing"
+        const val EXTRA_R7_RANGES = "r7_ranges"
         private const val CHANNEL_ID = "analysis"
         private const val NOTIFICATION_ID = 2
         private const val DONE_NOTIFICATION_ID = 3
