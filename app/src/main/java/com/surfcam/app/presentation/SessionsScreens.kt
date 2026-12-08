@@ -234,12 +234,12 @@ fun SessionPage(ctx: S3Context, s: SessionSummary, onOpenRejects: () -> Unit, on
         val parts = s.group?.parts.orEmpty().sortedBy { it.partNumber }.mapNotNull { p -> ctx.videos.firstOrNull { it.key == p.key } }
         parts.ifEmpty { listOfNotNull(s.group?.film?.let { f -> ctx.videos.firstOrNull { it.key == f.key } }) }
     }
-    fun runR7(uri: android.net.Uri) {
+    fun runR7From(open: () -> java.io.InputStream?) {
         r7Busy = "Rejeu du journal avec R7…"
         scope.launch {
             val result = withContext(Dispatchers.IO) {
                 try {
-                    context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { com.surfcam.app.domain.analysis.JournalReplay.replay(it) }
+                    open()?.bufferedReader()?.use { com.surfcam.app.domain.analysis.JournalReplay.replay(it) }
                 } catch (e: Exception) { null }
             }
             r7Busy = null
@@ -253,6 +253,7 @@ fun SessionPage(ctx: S3Context, s: SessionSummary, onOpenRejects: () -> Unit, on
             }
         }
     }
+    fun runR7(uri: android.net.Uri) = runR7From { context.contentResolver.openInputStream(uri) }
     // Le journal doit être celui de cette session : son nom porte l'heure du départ (« SurfCam-journal-2026-12-07_12h20 »).
     fun checkJournal(uri: android.net.Uri) {
         val name = try {
@@ -289,13 +290,11 @@ fun SessionPage(ctx: S3Context, s: SessionSummary, onOpenRejects: () -> Unit, on
             demoteNow(others)
         }
     }
-    // Journal de cette session écrit par SurfCam 3 lui-même (dernière session) : pas besoin de le chercher.
-    val ownJournal = remember(analysisKey) {
-        context.getSharedPreferences("rapport", android.content.Context.MODE_PRIVATE).getString("journalUri", null)?.let { android.net.Uri.parse(it) }?.takeIf { u ->
-            val n = try {
-                context.contentResolver.query(u, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
-            } catch (_: Exception) { null } ?: return@takeIf false
-            val st = Regex("""SurfCam-journal-(\d{4})-(\d{2})-(\d{2})_(\d{2})h(\d{2})""").find(n)?.groupValues?.drop(1)?.map { it.toInt() } ?: return@takeIf false
+    // Journal de cette session écrit par SurfCam 3 lui-même : gardé dans l'appli à chaque session, pas besoin de le chercher.
+    val ownJournal: java.io.File? = remember(analysisKey) {
+        val stampOf = Regex("""SurfCam-journal-(\d{4})-(\d{2})-(\d{2})_(\d{2})h(\d{2})""")
+        java.io.File(context.filesDir, "journaux").listFiles().orEmpty().filter { it.length() > 0 }.firstOrNull { f ->
+            val st = stampOf.find(f.name)?.groupValues?.drop(1)?.map { it.toInt() } ?: return@firstOrNull false
             val at = java.time.ZonedDateTime.of(st[0], st[1], st[2], st[3], st[4], 0, 0, java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
             kotlin.math.abs(at - analysisKey) <= 3 * 60_000L
         }
@@ -462,7 +461,7 @@ fun SessionPage(ctx: S3Context, s: SessionSummary, onOpenRejects: () -> Unit, on
                     )
                     if (ownJournal == null) Text(
                         "Choisis le fichier « SurfCam-journal-${java.text.SimpleDateFormat("yyyy-MM-dd_HH'h'mm", java.util.Locale.US).format(java.util.Date(analysisKey))}.txt » " +
-                            "dans Téléchargements › SurfCam › Journaux.",
+                            "dans Téléchargements › SurfCam › Journaux, ou directement dans ton Drive (menu ☰ du sélecteur).",
                         fontSize = 14.sp, color = SurfColors.Aqua,
                     )
                     if (running) Text("Une analyse est en cours (ancienne méthode) : annule-la d'abord, ses clips ne sont créés qu'à la fin.", fontSize = 13.sp, color = SurfColors.Warn)
@@ -472,7 +471,7 @@ fun SessionPage(ctx: S3Context, s: SessionSummary, onOpenRejects: () -> Unit, on
             confirmButton = {
                 TextButton(enabled = !running && sources.isNotEmpty(), onClick = {
                     confirmFind = false
-                    if (ownJournal != null) runR7(ownJournal) else pickJournal.launch(arrayOf("text/plain", "*/*"))
+                    if (ownJournal != null) runR7From { ownJournal.inputStream() } else pickJournal.launch(arrayOf("text/plain", "*/*"))
                 }) { Text(if (ownJournal != null) "Lancer R7" else "Choisir le journal") }
             },
             dismissButton = { TextButton(onClick = { confirmFind = false }) { Text("Fermer") } },
