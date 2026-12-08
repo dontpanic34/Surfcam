@@ -536,7 +536,7 @@ fun LibraryScreen(
         val film = reviewGroup.film?.let { byKey[it.key] }
         val parts = pieces.ifEmpty { listOfNotNull(film) }
         if (parts.isNotEmpty()) {
-            SessionReviewScreen(
+            ReviewStudioScreen(
                 title = "Session ${clock(reviewGroup.startMs)} → ${clock(reviewGroup.endMs)}",
                 parts = parts,
                 indexKey = if (pieces.isNotEmpty()) pieces.first().name.removeSuffix(".mp4") else film!!.name.removeSuffix(".mp4") + " - partie 01",
@@ -564,8 +564,8 @@ fun LibraryScreen(
                 onBack = {
                     review = null
                     reviewEdit = null
-                    if (adjustFromOutside) { adjustFromOutside = false; onAdjustClosed(); return@SessionReviewScreen }
-                    if (adjustFromGrid) { adjustFromGrid = false; whoGrid = dateOfMs(reviewGroup.startMs).toString(); return@SessionReviewScreen }
+                    if (adjustFromOutside) { adjustFromOutside = false; onAdjustClosed(); return@ReviewStudioScreen }
+                    if (adjustFromGrid) { adjustFromGrid = false; whoGrid = dateOfMs(reviewGroup.startMs).toString(); return@ReviewStudioScreen }
                     montage = montageAfterReview
                     montageAfterReview = null
                     scope.launch { videos = withContext(Dispatchers.IO) { library.list() } }

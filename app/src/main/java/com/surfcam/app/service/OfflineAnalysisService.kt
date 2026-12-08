@@ -139,6 +139,23 @@ class OfflineAnalysisService : Service() {
         val totalUs = parts.sumOf { it.durationUs }
         val usable = ranges.map { com.surfcam.app.domain.analysis.ClipRange(it.startUs.coerceAtLeast(0L), minOf(it.endUs, totalUs)) }.filter { it.endUs - it.startUs >= 1_000_000L }
         val library = VideoLibrary(this)
+        val indexKey = OfflineAnalysis.job.value?.indexKey
+        val index = com.surfcam.app.data.library.SessionIndexStore(this)
+        val prefs = getSharedPreferences("r7", Context.MODE_PRIVATE)
+        val revue = getSharedPreferences("revue", Context.MODE_PRIVATE)
+        // Relance sur une session déjà découpée : on ne recrée rien, on recale seulement les positions exactes dans l'index.
+        val existing = library.list().map { it.name.removeSuffix(".mp4") }.toSet()
+        val prior = prefs.getStringSet("clips_$startMs", emptySet()).orEmpty().filter { it in existing }
+            .sortedBy { VideoNaming.parse("$it.mp4")?.let { p -> p.dateTime.toInstant().toEpochMilli() * 1000 + p.number } ?: 0L }
+        if (indexKey != null && prior.isNotEmpty() && prior.size == usable.size) {
+            val known = index.read(indexKey).orEmpty().map { it.name }.toSet()
+            prior.zip(usable).forEach { (name, r) ->
+                if (name !in known) index.append(indexKey, com.surfcam.app.domain.library.IndexEntry(name, r.startUs / 1000, r.endUs / 1000, com.surfcam.app.domain.library.IndexEntry.Kind.KEPT))
+                if (!revue.contains("to_$name")) revue.edit().putLong("to_$name", r.startUs / 1000 + 5_000L).apply()
+            }
+            finish(startMs, title, "R7 : les ${prior.size} vagues déjà découpées sont recalées à la seconde près.", prior, r7 = true)
+            return
+        }
         val taken = library.list().map { it.name.removeSuffix(".mp4") }.toMutableSet()
         val created = ArrayList<String>()
         var failure: String? = null
@@ -151,7 +168,11 @@ class OfflineAnalysisService : Service() {
             while (VideoNaming.clipName(clipStartMs, number) in taken) number++
             val name = VideoNaming.clipName(clipStartMs, number)
             val error = cutter.cut(parts, r.startUs, r.endUs, "$name.mp4")
-            if (error == null) { taken += name; created += name } else failure = error
+            if (error == null) {
+                taken += name; created += name
+                if (indexKey != null) index.append(indexKey, com.surfcam.app.domain.library.IndexEntry(name, r.startUs / 1000, r.endUs / 1000, com.surfcam.app.domain.library.IndexEntry.Kind.KEPT))
+                revue.edit().putLong("to_$name", r.startUs / 1000 + minOf(5_000L, (r.endUs - r.startUs) / 3000)).apply()
+            } else failure = error
         }
         val text = buildString {
             append(if (OfflineAnalysis.cancelRequested) "R7 interrompu : " else "R7 : ")
@@ -159,7 +180,6 @@ class OfflineAnalysisService : Service() {
             if (failure != null) append(" Un clip n'a pas pu être créé : $failure")
         }
         // Retenu pour la session : la page de session sait quelles vagues viennent de R7 (et ne les refait pas).
-        val prefs = getSharedPreferences("r7", Context.MODE_PRIVATE)
         prefs.edit().putStringSet("clips_$startMs", (prefs.getStringSet("clips_$startMs", emptySet()).orEmpty() + created).toSet()).apply()
         finish(startMs, title, text, created, r7 = true)
     }

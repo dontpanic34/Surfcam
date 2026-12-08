@@ -247,7 +247,7 @@ fun SessionPage(ctx: S3Context, s: SessionSummary, onOpenRejects: () -> Unit, on
                 result == null -> ctx.shell.message = "Impossible de lire ce journal."
                 result.frames == 0 -> ctx.shell.message = "Ce fichier n'est pas un journal de capteurs SurfCam."
                 result.ranges.isEmpty() -> ctx.shell.message = "R7 ne trouve aucune vague dans ce journal (${result.frames} images)."
-                !OfflineAnalysis.startR7(context, sources, analysisKey, "${s3Clock(s.startMs)} → ${s3Clock(s.endMs)}", result.ranges.map { it.startUs to it.endUs }) ->
+                !OfflineAnalysis.startR7(context, sources, analysisKey, "${s3Clock(s.startMs)} → ${s3Clock(s.endMs)}", result.ranges.map { it.startUs to it.endUs }, s.group?.let { indexKeyIn(ctx.videos, it) }) ->
                     ctx.shell.message = "Une analyse est déjà en cours : annule-la d'abord."
                 else -> ctx.shell.message = "R7 : ${s3Plural(result.ranges.size, "vague")} trouvée(s), découpage en cours."
             }
