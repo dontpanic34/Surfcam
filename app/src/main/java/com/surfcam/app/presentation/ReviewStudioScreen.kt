@@ -255,7 +255,8 @@ fun ReviewStudioScreen(
             if (i in 0 until prefix.size - 1) positionMs = prefix[i] + player.currentPosition.coerceAtLeast(0)
             playing = player.isPlaying
             val s = latestSel.value
-            if (s != null && latestPanel.value == "bounds" && playing && positionMs > s.entry.endMs + 800) seek(s.entry.startMs)
+            // La lecture a dépassé la vague sélectionnée : la sélection se ferme.
+            if (s != null && playing && (positionMs > s.entry.endMs + 5_000 || positionMs < s.entry.startMs - 8_000)) { selected = null; panel = null }
             if (player.playbackParameters.speed != speed) player.setPlaybackSpeed(speed)
             delay(80)
         }
@@ -423,7 +424,7 @@ fun ReviewStudioScreen(
                 ) {
                     Box(Modifier.size(9.dp).clip(CircleShape).background(colorOfState(st)))
                     Text(
-                        "Vague ${numberOf(w)}" + (surfers[w.entry.name]?.let { " · $it" } ?: ""),
+                        "Vague · " + (surfers[w.entry.name] ?: "?"),
                         color = SurfColors.Foam, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
                     )
                 }
@@ -471,7 +472,10 @@ fun ReviewStudioScreen(
                 waves = waves, stateOf = { stateOf(it) }, numberOf = { numberOf(it) }, surfers = surfers, takeoffOf = { takeoffOf(it) }, takeoffVersion = takeoffVersion,
                 selected = sel, hold = holdFrom?.first, seen = emptyList(), parts = data?.parts.orEmpty(), prefix = prefix, adjusting = sel != null && stateOf(sel) != WaveState.REJECTED,
                 sessionStartMs = sessionStartMs, height = if (landscape) 96.dp else 124.dp,
-                onScrub = { ms, exact -> player.pause(); seek(ms, exact) },
+                onScrub = { ms, exact ->
+                    player.pause(); seek(ms, exact)
+                    sel?.let { w -> if (exact && (ms < w.entry.startMs - 5_000 || ms > w.entry.endMs + 5_000)) { selected = null; panel = null } }
+                },
                 onSelect = { w -> selected = w?.entry?.name; panel = null; if (w != null) seek(w.entry.startMs - 1_000) },
                 onBounds = { w, s, e -> if (!busy) saveBounds(s, e, w, takeoffOf(w).takeIf { it in s..e }) },
                 onTakeoff = { w, t -> prefs.edit().putLong("to_${w.entry.name}", t).apply(); takeoffVersion++; setVerified(w.entry.name); log("TAKE-OFF · ${w.entry.name} · $t ms"); say("Take-off placé à ${clockOf(sessionStartMs + t)}") },
@@ -773,6 +777,9 @@ private fun StudioTimeline(
     val firstK = (((frozenPos ?: positionMs) - widthPx / 2 * mpp) / quantum).toLong() - 1
     val lastK = (((frozenPos ?: positionMs) + widthPx / 2 * mpp) / quantum).toLong() + 1
     val retrievers = remember { HashMap<Int, MediaMetadataRetriever>() }
+    // Une seule lecture d'image à la fois : un lecteur d'images n'accepte pas deux demandes simultanées (le défilement relance
+    // souvent le chargement avant la fin du précédent), et un lecteur qui a échoué est recréé.
+    val retrieverLock = remember { kotlinx.coroutines.sync.Mutex() }
     DisposableEffect(Unit) { onDispose { retrievers.values.forEach { runCatching { it.release() } }; retrievers.clear() } }
     LaunchedEffect(quantum, firstK, lastK, parts.size) {
         if (parts.isEmpty() || prefix.size < 2) return@LaunchedEffect
@@ -784,10 +791,18 @@ private fun StudioTimeline(
             val bmp = withContext(Dispatchers.IO) {
                 var i = 0
                 while (i < prefix.size - 2 && t >= prefix[i + 1]) i++
+                retrieverLock.lock()
                 try {
                     val r = retrievers.getOrPut(i) { MediaMetadataRetriever().also { it.setDataSource(context, parts[i].uri) } }
-                    r.getScaledFrameAtTime((t - prefix[i]) * 1000, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 112, 63)?.asImageBitmap()
-                } catch (_: Exception) { null }
+                    val local = ((t - prefix[i]) * 1000).coerceAtLeast(0)
+                    (r.getScaledFrameAtTime(local, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 112, 63)
+                        ?: r.getScaledFrameAtTime(local, MediaMetadataRetriever.OPTION_NEXT_SYNC, 112, 63))?.asImageBitmap()
+                } catch (_: Exception) {
+                    retrievers.remove(i)?.let { runCatching { it.release() } }
+                    null
+                } finally {
+                    retrieverLock.unlock()
+                }
             } ?: continue
             thumbs[key] = bmp
             order.addLast(key)
@@ -869,7 +884,7 @@ private fun StudioTimeline(
                     }
                     mode == "to" -> dragTo?.let { takeoffU.value(s!!, it) }
                 }
-                if (mode == "start" || mode == "end") scrubU.value((dragStart ?: dragEnd) ?: pos.value, true)
+                if (mode == "start" || mode == "end") scrubU.value((dragStart ?: dragEnd) ?: pos.value, false)
                 dragStart = null; dragEnd = null; dragTo = null; frozenPos = null
             }
         },
