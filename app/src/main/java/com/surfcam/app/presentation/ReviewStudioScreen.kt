@@ -444,6 +444,13 @@ fun ReviewStudioScreen(
                 contentAlignment = Alignment.Center,
             ) { Text(if (playing) "❚❚" else "▶", color = SurfColors.Night, fontSize = 20.sp, fontWeight = FontWeight.Bold) }
             Glyph("⏭", "Vague suivante") { waves.firstOrNull { it.entry.kind != IndexEntry.Kind.REJECTED && it.entry.startMs > positionMs + 500 }?.let { seek(it.entry.startMs) } }
+            // Vitesse, toujours visible.
+            Row(Modifier.clip(RoundedCornerShape(9.dp)).background(SurfColors.Card).padding(2.dp)) {
+                listOf(1f, 2f, 4f).forEach { v ->
+                    Text("×${v.toInt()}", color = if (speed == v) SurfColors.Night else SurfColors.Muted, fontWeight = FontWeight.Bold, fontSize = 13.sp,
+                        modifier = Modifier.clip(RoundedCornerShape(7.dp)).background(if (speed == v) SurfColors.Foam else Color.Transparent).clickable { speed = v }.padding(horizontal = 10.dp, vertical = 9.dp))
+                }
+            }
         }
     }
 
@@ -580,12 +587,6 @@ fun ReviewStudioScreen(
         Row(Modifier.fillMaxWidth().background(SurfColors.Deep).padding(horizontal = 4.dp, vertical = 6.dp), horizontalArrangement = Arrangement.SpaceAround, verticalAlignment = Alignment.CenterVertically) {
             if (sel == null) {
                 Tool("▦", "Vagues ${good.size}") { sheet = "list" }
-                Row(Modifier.clip(RoundedCornerShape(9.dp)).background(SurfColors.Card).padding(2.dp)) {
-                    listOf(1f, 2f, 4f).forEach { v ->
-                        Text("×${v.toInt()}", color = if (speed == v) SurfColors.Night else SurfColors.Muted, fontWeight = FontWeight.Bold, fontSize = 13.sp,
-                            modifier = Modifier.clip(RoundedCornerShape(7.dp)).background(if (speed == v) SurfColors.Foam else Color.Transparent).clickable { speed = v }.padding(horizontal = 11.dp, vertical = 8.dp))
-                    }
-                }
                 Tool("↗", "Partager") { player.pause(); sheet = "share" }
             } else {
                 val st = stateOf(sel)
