@@ -203,6 +203,14 @@ fun StudioTab(ctx: S3Context) {
     var pickSurfer by remember { mutableStateOf(false) }
     var filmMenu by remember { mutableStateOf<LibraryVideo?>(null) }
     var confirmDelete by remember { mutableStateOf<LibraryVideo?>(null) }
+    // Films en double déjà présents (créés avant la détection) : même règle que « Faire de la place ».
+    val duplicates = remember(films) {
+        val byKey = films.associateBy { it.key }
+        com.surfcam.app.domain.library.CleanupPlanner.duplicateFilms(
+            films.map { com.surfcam.app.domain.library.CleanItem(it.key, it.name, !it.isExternal, it.sizeBytes, it.durationMs, it.modifiedMs) },
+        ).mapNotNull { byKey[it.key] }
+    }
+    var confirmDuplicates by remember { mutableStateOf(false) }
     val favorites = remember(ctx.videos) {
         val favs = FavoritesStore(context).all()
         ctx.videos.filter { it.name in favs && !it.pending }.sortedBy { startOf(it) }
@@ -228,6 +236,15 @@ fun StudioTab(ctx: S3Context) {
             }
         }
         item { S3Section("Films créés · ${films.size}") }
+        if (duplicates.isNotEmpty()) item {
+            S3Group {
+                S3Row(
+                    "${s3Plural(duplicates.size, "film")} en double",
+                    "Libère ${s3Size(duplicates.sumOf { it.sizeBytes })} · le plus récent de chaque film est gardé",
+                    danger = true, enabled = !ctx.running,
+                ) { confirmDuplicates = true }
+            }
+        }
         if (films.isEmpty()) item {
             Text("Aucun film pour l'instant. Choisis une session ou un surfeur ci-dessus : coche les vagues, puis « Créer le film ».", color = SurfColors.Muted, fontSize = 14.sp)
         }
@@ -239,8 +256,9 @@ fun StudioTab(ctx: S3Context) {
             ) {
                 S3Thumb(ctx.library, f, Modifier.width(112.dp).aspectRatio(16f / 9f))
                 Column(Modifier.weight(1f)) {
-                    Text(VideoNaming.shortTitle(f.name), color = SurfColors.Foam, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text("${s3Day(startOf(f))} · ${s3Duration(f.durationMs)} · ${s3Size(f.sizeBytes)}", color = SurfColors.Muted, fontSize = 12.sp, maxLines = 2)
+                    Text(filmTitle(f), color = SurfColors.Foam, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("${s3Day(startOf(f))} · ${s3Clock(startOf(f))}", color = SurfColors.Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("${s3Duration(f.durationMs)} · ${s3Size(f.sizeBytes)}" + if (f in duplicates) " · en double" else "", color = if (f in duplicates) SurfColors.Warn else SurfColors.Muted, fontSize = 12.sp, maxLines = 1)
                 }
                 Box(Modifier.size(48.dp).clip(CircleShape).clickable { filmMenu = f }, contentAlignment = Alignment.Center) {
                     Text("⋯", color = SurfColors.Foam, fontSize = 22.sp)
@@ -268,7 +286,7 @@ fun StudioTab(ctx: S3Context) {
     filmMenu?.let { f ->
         AlertDialog(
             onDismissRequest = { filmMenu = null },
-            title = { Text(VideoNaming.shortTitle(f.name)) },
+            title = { Text(filmTitle(f)) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     S3Button("Lire", Modifier.fillMaxWidth(), primary = true) { filmMenu = null; ctx.onLibrary(LibraryStart.Play(listOf(f.key), f.key)) }
@@ -279,11 +297,18 @@ fun StudioTab(ctx: S3Context) {
             confirmButton = { TextButton(onClick = { filmMenu = null }) { Text("Fermer") } },
         )
     }
+    if (confirmDuplicates) AlertDialog(
+        onDismissRequest = { confirmDuplicates = false },
+        title = { Text("Supprimer les films en double ?") },
+        text = { Text("${s3Plural(duplicates.size, "copie")} identique(s) à un autre film (même durée, même taille). Le plus récent de chaque film est gardé. ${s3Size(duplicates.sumOf { it.sizeBytes })} libérés. Les vagues ne sont pas touchées.") },
+        confirmButton = { TextButton(onClick = { confirmDuplicates = false; ctx.delete(duplicates, "${s3Size(duplicates.sumOf { it.sizeBytes })} libérés.") }) { Text("Supprimer", color = SurfColors.Alert) } },
+        dismissButton = { TextButton(onClick = { confirmDuplicates = false }) { Text("Annuler") } },
+    )
     confirmDelete?.let { f ->
         AlertDialog(
             onDismissRequest = { confirmDelete = null },
             title = { Text("Supprimer ce film ?") },
-            text = { Text("« ${VideoNaming.shortTitle(f.name)} » (${s3Size(f.sizeBytes)}). Les vagues sont gardées : tu pourras le recréer.") },
+            text = { Text("« ${filmTitle(f)} » (${s3Size(f.sizeBytes)}). Les vagues sont gardées : tu pourras le recréer.") },
             confirmButton = { TextButton(onClick = { confirmDelete = null; ctx.delete(listOf(f), "Film supprimé.") }) { Text("Supprimer", color = SurfColors.Alert) } },
             dismissButton = { TextButton(onClick = { confirmDelete = null }) { Text("Annuler") } },
         )
@@ -310,3 +335,7 @@ internal fun <T> PickDialog(title: String, items: List<Pair<String, T>>, onDismi
         confirmButton = { TextButton(onClick = onDismiss) { Text("Annuler") } },
     )
 }
+
+/** Titre lisible d'un film : « Film de Dorian » quand le prénom est dans le nom, sinon « Film des vagues ». */
+internal fun filmTitle(f: LibraryVideo): String =
+    VideoNaming.parse(f.name)?.label?.let { "Film de $it" } ?: "Film des vagues"

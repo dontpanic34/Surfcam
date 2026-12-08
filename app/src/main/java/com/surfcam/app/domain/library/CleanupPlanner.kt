@@ -64,6 +64,17 @@ object CleanupPlanner {
 
     fun isCreatedFilm(name: String): Boolean = VideoNaming.parse(name)?.isMontage == true || name.contains("Film des vagues")
 
+    /**
+     * Les films créés en double : même surfeur (ou aucun), même durée à la seconde, même taille à 3 % près. On garde le plus
+     * récent de chaque groupe ; seuls les autres sont renvoyés. Les vagues ne sont jamais concernées.
+     */
+    fun duplicateFilms(items: List<CleanItem>): List<CleanItem> =
+        items.filter { !isWave(it.name) && isCreatedFilm(it.name) }
+            .groupBy { (VideoNaming.parse(it.name)?.label ?: "") to (it.durationMs / 1000.0).roundToLong() }.values.flatMap { same ->
+                val newest = same.maxByOrNull { it.modifiedMs } ?: return@flatMap emptyList()
+                same.filter { it !== newest && abs(it.sizeBytes - newest.sizeBytes) <= newest.sizeBytes * SAME_SIZE_RATIO }
+            }
+
     fun plan(
         videos: List<CleanItem>,
         rejects: List<CleanItem>,
@@ -75,12 +86,7 @@ object CleanupPlanner {
         val byKey = safe.associateBy { it.key }
         val groups = mutableListOf<CleanGroup>()
 
-        val films = safe.filter { isCreatedFilm(it.name) }
-        val duplicates = films.groupBy { (VideoNaming.parse(it.name)?.label ?: "") to (it.durationMs / 1000.0).roundToLong() }.values.flatMap { same ->
-            val newest = same.maxByOrNull { it.modifiedMs } ?: return@flatMap emptyList()
-            same.filter { it !== newest && abs(it.sizeBytes - newest.sizeBytes) <= newest.sizeBytes * SAME_SIZE_RATIO }
-        }
-        groups += CleanGroup(CleanCategory.DUPLICATE_FILMS, duplicates)
+        groups += CleanGroup(CleanCategory.DUPLICATE_FILMS, duplicateFilms(safe))
 
         val onCard = safe.filter { !it.onPhone }.map { it.name to it.sizeBytes }.toSet()
         groups += CleanGroup(CleanCategory.ALREADY_ON_CARD, safe.filter { it.onPhone && (it.name to it.sizeBytes) in onCard })
@@ -96,7 +102,7 @@ object CleanupPlanner {
         val witness = safe.filter { VideoNaming.isWidePart(it.name) }
         groups += CleanGroup(CleanCategory.WITNESS, witness)
 
-        groups += CleanGroup(CleanCategory.CREATED_FILMS, films)
+        groups += CleanGroup(CleanCategory.CREATED_FILMS, safe.filter { isCreatedFilm(it.name) })
 
         val choices = sessions.map { s ->
             val own = (listOfNotNull(s.filmKey) + s.partKeys).mapNotNull { byKey[it] }

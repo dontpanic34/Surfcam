@@ -120,6 +120,68 @@ fun MontageScreen(
     val totalMs = chosen.sumOf { it.durationMs }
     val totalBytes = chosen.sumOf { it.sizeBytes }
 
+    // Fin des doublons : avant de créer, on cherche un film déjà fait pour ces vagues (voir FilmMatcher).
+    var info by remember { mutableStateOf<String?>(null) }
+    var sameFound by remember { mutableStateOf<Pair<List<LibraryVideo>, List<LibraryVideo>>?>(null) }
+    val deleter = rememberDeleter(library) { info = (info?.let { "$it " } ?: "") + it }
+    fun contentOf(name: String): Set<String>? =
+        prefs.getStringSet("contenu_$name", null)?.map { com.surfcam.app.data.library.ClipReplacements.currentName(it) + ".mp4" }?.toSet()
+    fun baseName(): String {
+        val first = VideoNaming.parse(chosen.first().name)?.dateTime?.toInstant()?.toEpochMilli() ?: chosen.first().modifiedMs
+        // « Film de Dorian · 12 h 20 » → le prénom entre dans le nom du fichier : deux films du jour ne se confondent plus.
+        val label = title.takeIf { it.startsWith("Film de ") }?.removePrefix("Film de ")?.substringBefore(" · ")
+        return VideoNaming.montageName(first, label)
+    }
+    /** Crée le film, puis supprime [replace] (anciennes versions) une fois le nouveau bien créé. */
+    fun create(replace: List<LibraryVideo>) {
+        val a = SessionAssembler(context)
+        assembler = a
+        progress = 0f
+        error = null
+        info = null
+        val base = baseName()
+        val names = chosen.map { it.name }.toSet()
+        val count = chosen.size
+        val duration = totalMs
+        scope.launch {
+            val problem = withContext(Dispatchers.IO) { a.assemble(chosen, "$base.mp4") { progress = it } }
+            progress = null
+            assembler = null
+            if (problem != null) { error = problem; return@launch }
+            val all = withContext(Dispatchers.IO) { library.list() }
+            val created = all.filter { !it.pending && com.surfcam.app.domain.library.FilmMatcher.baseOf(it.name) == base }.maxByOrNull { it.modifiedMs }
+            film = created
+            created?.let { prefs.edit().putString("film_$montageId", it.name).putStringSet("contenu_${it.name}", names).apply() }
+            val old = if (created == null) emptyList() else replace.filter { o -> o.key != created.key && all.any { it.key == o.key } }
+            val text = "Film créé : $count vagues, ${formatMontageDuration(duration)}." +
+                if (old.isNotEmpty()) " L'ancienne version est remplacée." else ""
+            info = text
+            onExported(text)
+            if (old.isNotEmpty()) deleter(old, "")
+        }
+    }
+    fun checkThenCreate() {
+        val base = baseName()
+        val names = chosen.map { it.name }.toSet()
+        val duration = totalMs
+        scope.launch {
+            val all = withContext(Dispatchers.IO) { library.list() }.filter { !it.pending }
+            val films = all.filter { com.surfcam.app.domain.library.CleanupPlanner.isCreatedFilm(it.name) }
+            val tracked = prefs.getString("film_$montageId", null)?.let { n -> films.firstOrNull { it.name == n }?.key }
+            val found = com.surfcam.app.domain.library.FilmMatcher.find(
+                films.map { com.surfcam.app.domain.library.FilmMatcher.Film(it.key, it.name, it.durationMs, contentOf(it.name)) },
+                base, tracked, names, duration,
+            )
+            val byKey = films.associateBy { it.key }
+            when {
+                found.none -> create(emptyList())
+                found.same.isNotEmpty() -> sameFound = found.same.mapNotNull { byKey[it.key] }.sortedByDescending { it.modifiedMs } to found.different.mapNotNull { byKey[it.key] }
+                // Sélection modifiée : le nouveau film remplace l'ancien.
+                else -> create(found.different.mapNotNull { byKey[it.key] })
+            }
+        }
+    }
+
     SurfCamTheme {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             Column(
@@ -138,6 +200,7 @@ fun MontageScreen(
                     color = SurfColors.Foam, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
                 )
                 error?.let { Text(it, color = SurfColors.Warn, fontSize = 12.sp) }
+                if (progress == null) info?.takeIf { it.isNotBlank() }?.let { Text(it, color = SurfColors.Aqua, fontSize = 13.sp) }
 
                 film?.let { f ->
                     if (progress == null) Column(
@@ -164,39 +227,8 @@ fun MontageScreen(
                         OutlinedButton(onClick = { onPreview(chosen) }, enabled = chosen.isNotEmpty()) { Text("Aperçu") }
                         OutlinedButton(
                             enabled = chosen.size >= 2,
-                            onClick = {
-                                val a = SessionAssembler(context)
-                                assembler = a
-                                progress = 0f
-                                error = null
-                                val first = VideoNaming.parse(chosen.first().name)?.dateTime?.toInstant()?.toEpochMilli() ?: chosen.first().modifiedMs
-                                // « Film de Dorian · 12 h 20 » → le prénom entre dans le nom du fichier : deux films du jour ne se confondent plus.
-                                val label = title.takeIf { it.startsWith("Film de ") }?.removePrefix("Film de ")?.substringBefore(" · ")
-                                val base = VideoNaming.montageName(first, label)
-                                // Seul le film affiché (bouton « Recréer (remplace) ») est remplacé ; « Créer le film » ne supprime jamais rien.
-                                val previous = film?.key
-                                scope.launch {
-                                    val problem = withContext(Dispatchers.IO) {
-                                        a.assemble(chosen, "$base.mp4") { progress = it }
-                                    }
-                                    progress = null
-                                    assembler = null
-                                    if (problem != null) error = problem else {
-                                        val all = withContext(Dispatchers.IO) { library.list() }
-                                        val created = all.filter { it.name.removeSuffix(".mp4").startsWith(base) && !it.pending }.maxByOrNull { it.modifiedMs }
-                                        film = created
-                                        created?.let { prefs.edit().putString("film_$montageId", it.name).apply() }
-                                        // « Recréer le film » remplace l'ancien au lieu d'en empiler un de plus.
-                                        val old = all.firstOrNull { it.key == previous && it.key != created?.key }
-                                        val replaced = old != null && created != null && withContext(Dispatchers.IO) { library.delete(old) }
-                                        onExported(
-                                            "Film créé : ${chosen.size} vagues, ${formatMontageDuration(totalMs)}." +
-                                                if (replaced) " L'ancienne version est remplacée." else if (old != null) " L'ancienne version n'a pas pu être supprimée : fais-le depuis « Faire de la place »." else "",
-                                        )
-                                    }
-                                }
-                            },
-                        ) { Text(if (film != null) "Recréer (remplace)" else "Créer le film") }
+                            onClick = { checkThenCreate() },
+                        ) { Text(if (film != null) "Recréer le film" else "Créer le film") }
                         OutlinedButton(onClick = {
                             val all = ordered.map { it.name }
                             if (included.size == all.size) included.clear() else { included.clear(); included.addAll(all) }
@@ -271,6 +303,36 @@ fun MontageScreen(
             }
         }
     }
+    sameFound?.let { (same, different) -> SurfCamTheme {
+        val keep = same.first()
+        val copies = same.drop(1)
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { sameFound = null },
+            title = { Text("Ce film existe déjà") },
+            text = {
+                Text(
+                    "Un film avec exactement ces vagues existe déjà (${formatMontageDuration(keep.durationMs)} · ${formatMontageSize(keep.sizeBytes)})." +
+                        (if (copies.isNotEmpty()) " Il y en a ${copies.size + 1} copies : en le gardant, les copies en trop sont supprimées." else "") +
+                        "\n\nLe garder, ou l'écraser par un nouveau ?",
+                )
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = {
+                    sameFound = null
+                    film = keep
+                    prefs.edit().putString("film_$montageId", keep.name).putStringSet("contenu_${keep.name}", chosen.map { it.name }.toSet()).apply()
+                    info = "Film existant gardé."
+                    if (copies.isNotEmpty()) deleter(copies, "${copies.size} copie(s) en trop supprimée(s).")
+                }) { Text("Garder l'existant") }
+            },
+            dismissButton = {
+                Row {
+                    androidx.compose.material3.TextButton(onClick = { sameFound = null }) { Text("Annuler") }
+                    androidx.compose.material3.TextButton(onClick = { sameFound = null; create(same + different) }) { Text("Écraser", color = SurfColors.Warn) }
+                }
+            },
+        )
+    } }
 }
 
 private fun formatMontageDuration(ms: Long): String {
