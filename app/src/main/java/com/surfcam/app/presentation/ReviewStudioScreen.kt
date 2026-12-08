@@ -447,6 +447,8 @@ fun ReviewStudioScreen(
                 contentAlignment = Alignment.Center,
             ) { Text(if (playing) "❚❚" else "▶", color = SurfColors.Night, fontSize = 20.sp, fontWeight = FontWeight.Bold) }
             Glyph("⏭", "Vague suivante") { waves.firstOrNull { it.entry.kind != IndexEntry.Kind.REJECTED && it.entry.startMs > positionMs + 500 }?.let { seek(it.entry.startMs) } }
+            Glyph("−10", "Reculer de 10 s", small = true) { seek(positionMs - 10_000) }
+            Glyph("+10", "Avancer de 10 s", small = true) { seek(positionMs + 10_000) }
             // Vitesse, toujours visible.
             Row(Modifier.clip(RoundedCornerShape(9.dp)).background(SurfColors.Card).padding(2.dp)) {
                 listOf(1f, 2f, 4f).forEach { v ->
@@ -1088,7 +1090,7 @@ private fun Glyph(text: String, description: String, small: Boolean = false, onC
     Box(
         Modifier.size(if (small) 36.dp else 44.dp).clip(RoundedCornerShape(10.dp)).clickable(onClickLabel = description, onClick = onClick),
         contentAlignment = Alignment.Center,
-    ) { Text(text, color = SurfColors.Foam, fontSize = if (small) 18.sp else 16.sp, fontWeight = FontWeight.Bold) }
+    ) { Text(text, color = SurfColors.Foam, fontSize = if (small) 14.sp else 16.sp, fontWeight = FontWeight.Bold) }
 }
 
 @Composable
