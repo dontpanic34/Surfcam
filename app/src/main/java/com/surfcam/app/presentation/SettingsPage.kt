@@ -105,6 +105,11 @@ fun SettingsPage(
                             context.startActivity(android.content.Intent(android.provider.Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
                         }
                     }
+                    var cadre5 by remember { mutableStateOf(context.getSharedPreferences("affichage", android.content.Context.MODE_PRIVATE).getBoolean("cadre5", false)) }
+                    S3Switch("Cadre du ×5 sur l'aperçu (à l'essai)", "Vue large avec un carré : ce que filmera le téléobjectif", cadre5) {
+                        cadre5 = it
+                        context.getSharedPreferences("affichage", android.content.Context.MODE_PRIVATE).edit().putBoolean("cadre5", it).apply()
+                    }
                     S3Switch("Image HDR 10 bits (à l'essai)", "Moins de bruit, plus de nuances", options.hdr, enabled = !running) {
                         if (it) context.getSharedPreferences("camera", android.content.Context.MODE_PRIVATE).edit().putBoolean("hdr_broken", false).apply()
                         onOptionsChange(options.copy(hdr = it))
