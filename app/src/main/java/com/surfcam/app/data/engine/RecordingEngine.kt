@@ -569,11 +569,18 @@ class RecordingEngine(private val context: Context) {
             _state.update { it.copy(message = "Aucun gimbal associé à l'appli : associe-le une fois depuis l'accueil (voyant Gimbal), puis réessaie.") }
             return
         }
-        if (!com.surfcam.app.data.gimbal.GimbalHub.link(context).state.value.connected) {
-            _state.update { it.copy(message = "Gimbal non connecté : allume-le, attends qu'il soit relié, puis réessaie.") }
-            return
+        val link = com.surfcam.app.data.gimbal.GimbalHub.link(context)
+        if (link.state.value.connected) { autoLevel(rotationDegrees); return }
+        // Pas encore relié (à l'aperçu, la liaison ne s'ouvre qu'au lancement) : on s'y connecte, puis on redresse.
+        val address = context.getSharedPreferences("gimbal", Context.MODE_PRIVATE).getString("address", null)
+        if (address != null && !link.state.value.connecting) link.connect(address)
+        _state.update { it.copy(message = "Connexion au gimbal…") }
+        levelScope.launch {
+            var waited = 0
+            while (!link.state.value.connected && waited < 60) { kotlinx.coroutines.delay(100); waited++ }
+            if (link.state.value.connected) autoLevel(rotationDegrees)
+            else _state.update { it.copy(message = "Gimbal non relié : allume-le et ferme l'appli Mimo (le gimbal n'accepte qu'une appli à la fois), puis réessaie.") }
         }
-        autoLevel(rotationDegrees)
     }
 
     /** Le bouton « Ici le pic » : la direction actuelle du gimbal devient le point de retour entre deux vagues. */

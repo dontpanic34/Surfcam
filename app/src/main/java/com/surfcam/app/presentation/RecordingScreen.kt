@@ -224,6 +224,13 @@ private fun Viewfinder(engine: RecordingEngine, state: EngineState, hasCamera: B
     var leveling by remember { mutableStateOf(false) }
     val gimbalState by remember { com.surfcam.app.data.gimbal.GimbalHub.link(context) }.state.collectAsStateWithLifecycle()
     val gimbalConnected = gimbalState.connected
+    // À l'aperçu, on se relie au gimbal déjà choisi : les réglages d'horizon sont alors disponibles avant de lancer.
+    LaunchedEffect(preview) {
+        val address = context.getSharedPreferences("gimbal", android.content.Context.MODE_PRIVATE).getString("address", null)
+        val link = com.surfcam.app.data.gimbal.GimbalHub.link(context)
+        val allowed = androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.BLUETOOTH_CONNECT) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        if (preview && address != null && allowed && !link.state.value.connected && !link.state.value.connecting) link.connect(address)
+    }
     LaunchedEffect(leveling) { if (leveling) { delay(12_000); leveling = false } }
     LaunchedEffect(state.message) { if (state.message != null) leveling = false }
 
@@ -347,8 +354,25 @@ private fun Viewfinder(engine: RecordingEngine, state: EngineState, hasCamera: B
                     else -> SurfColors.Foam
                 },
             )
-            if (!gimbalConnected) horizon?.takeIf { kotlin.math.abs(it) <= 30f }?.let { angle ->
-                InfoChip("Niveau " + "%+.1f°".format(angle).replace('.', ','), levelColor(angle))
+            // Niveau : toucher la pastille redresse l'horizon tout seul (le gimbal reçoit la correction, l'appli remesure).
+            horizon?.takeIf { kotlin.math.abs(it) <= 30f }?.let { angle ->
+                val tilted = kotlin.math.abs(angle) > 0.3f
+                Text(
+                    when {
+                        leveling -> "Redressement…"
+                        tilted -> "Niveau " + "%+.1f°".format(angle).replace('.', ',') + " · redresser"
+                        else -> "Niveau " + "%+.1f°".format(angle).replace('.', ',')
+                    },
+                    color = if (leveling) SurfColors.Aqua else levelColor(angle), fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.clip(RoundedCornerShape(50)).background(SurfColors.Night.copy(alpha = 0.85f))
+                        .border(1.dp, if (tilted && !leveling) levelColor(angle).copy(alpha = 0.6f) else Color.Transparent, RoundedCornerShape(50))
+                        .clickable(enabled = !leveling && !state.clipActive && tilted) {
+                            leveling = true
+                            engine.levelNow(rotationDegrees)
+                            haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                        }
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                )
             }
             device?.let { d ->
                 val t = d.temperatureC
@@ -406,18 +430,7 @@ private fun Viewfinder(engine: RecordingEngine, state: EngineState, hasCamera: B
             }
             // Horizon : ↺ / ↻ par pas de 1° ou 0,1° (appui long = répété), et « Auto » d'après le capteur de gravité.
             if (gimbalConnected && !state.clipActive && !drawingPeak) {
-                HorizonControl(
-                    angle = horizon,
-                    busy = leveling,
-                    onNudge = { d -> engine.nudgeHorizon(d); haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove) },
-                    onAuto = {
-                        if (!leveling) {
-                            leveling = true
-                            engine.levelNow(rotationDegrees)
-                            haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
-                        }
-                    },
-                )
+                HorizonControl(onNudge = { d -> engine.nudgeHorizon(d); haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove) })
             }
             if (running) {
                 var talking by remember { mutableStateOf(false) }
@@ -456,7 +469,7 @@ private fun Viewfinder(engine: RecordingEngine, state: EngineState, hasCamera: B
  * le pas (1° ou 0,1°) et « Auto ». Un appui long sur une flèche répète le pas.
  */
 @Composable
-private fun HorizonControl(angle: Float?, busy: Boolean, onNudge: (Float) -> Unit, onAuto: () -> Unit) {
+private fun HorizonControl(onNudge: (Float) -> Unit) {
     var fine by remember { mutableStateOf(false) }
     val step = if (fine) 0.1f else 1f
     val shape = RoundedCornerShape(50)
@@ -465,20 +478,10 @@ private fun HorizonControl(angle: Float?, busy: Boolean, onNudge: (Float) -> Uni
         verticalAlignment = Alignment.CenterVertically,
     ) {
         RepeatButton("↺", "Tourner l'horizon à gauche") { onNudge(step) }
-        val a = angle?.takeIf { kotlin.math.abs(it) <= 45f }
-        Text(
-            a?.let { "%+.1f°".format(it).replace('.', ',') } ?: "—",
-            color = a?.let { levelColor(it) } ?: SurfColors.Muted, fontSize = 14.sp, fontWeight = FontWeight.Bold,
-            modifier = Modifier.width(58.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-        )
         RepeatButton("↻", "Tourner l'horizon à droite") { onNudge(-step) }
         Text(
             if (fine) "0,1°" else "1°", color = SurfColors.Foam, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
             modifier = Modifier.clip(shape).clickable { fine = !fine }.background(Color.White.copy(alpha = 0.10f)).padding(horizontal = 10.dp, vertical = 7.dp),
-        )
-        Text(
-            if (busy) "…" else "Auto", color = SurfColors.Aqua, fontSize = 13.sp, fontWeight = FontWeight.Bold,
-            modifier = Modifier.clip(shape).clickable(enabled = !busy, onClick = onAuto).padding(horizontal = 12.dp, vertical = 8.dp),
         )
     }
 }
