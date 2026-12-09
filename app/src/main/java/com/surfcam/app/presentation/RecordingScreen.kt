@@ -257,6 +257,18 @@ private fun Viewfinder(engine: RecordingEngine, state: EngineState, hasCamera: B
             }
         }
 
+        // Option « Cadre du ×5 » : à l'aperçu, ce que filmera le téléobjectif, au centre de la vue large (rapport zoom ÷ 5).
+        val teleFrame = remember { context.getSharedPreferences("affichage", android.content.Context.MODE_PRIVATE).getBoolean("cadre5", false) }
+        if (teleFrame && preview && state.zoom < 4.9f) {
+            val frac = (state.zoom / 5f).coerceIn(0.1f, 1f)
+            Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f), contentAlignment = Alignment.Center) {
+                Box(Modifier.fillMaxWidth(frac).aspectRatio(16f / 9f).border(2.dp, Color.White.copy(alpha = 0.85f), RoundedCornerShape(4.dp))) {
+                    Text("×5", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(4.dp).clip(RoundedCornerShape(4.dp)).background(Color(0x99000000)).padding(horizontal = 5.dp, vertical = 1.dp))
+                }
+            }
+        }
+
         // Cadres des surfeurs vus par la détection ; en rouge celui qui surfe.
         state.analysis?.let { snapshot ->
             Canvas(Modifier.fillMaxWidth().aspectRatio(16f / 9f)) {

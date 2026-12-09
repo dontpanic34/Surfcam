@@ -247,12 +247,12 @@ class RecordingEngine(private val context: Context) {
         lastOptions = options
         SessionLog.start(
             context,
-            "Options : 1080p 30 i/s téléobjectif ×5 optique · HDR 10 bits demandé=${options.hdr} · session complète=${options.fullSession} " +
+            "Options : ${options.qualityLabel} 30 i/s téléobjectif ×5 optique · HDR 10 bits demandé=${options.hdr} · session complète=${options.fullSession} " +
                 "qui=${options.subject}/${options.markerColor ?: "-"} stockage=${options.storage} " +
                 "expo verrouillée=${options.lockExposure} LED=${options.ledBlink}",
         )
         learning.currentConfig().let { SessionLog.ev("réglages", "détection de vague : vitesse de départ ${it.startSpeed} longueurs de corps/s, arrêt sous ${it.stopSpeed}, part horizontale ≥ ${it.minHorizontalShare}, rapport h/l ≥ ${it.minStandingAspect}, durée minimale ${it.minRideUs / 1_000_000f} s, confiance ≥ ${it.minTriggerConfidence}") }
-        Trail.mark("DEMARRAGE 1080p 30 i/s téléobjectif")
+        Trail.mark("DEMARRAGE ${options.qualityLabel} 30 i/s téléobjectif")
         clipsSaved = 0
         waveCounter = 0
         activeIntervalMs = CaptureConfig.ANALYSIS_INTERVAL_MS
@@ -566,13 +566,13 @@ class RecordingEngine(private val context: Context) {
         val wantsWide = watch < TELE_ZOOM - 0.05f
         // Base de l'appli : DOUBLE CAMÉRA. Le plan large (objectif principal, recadré au zoom choisi à l'aperçu) détecte ; le
         // téléobjectif ×5 filme en continu et le gimbal le pointe sur le surfeur repéré. Aucun changement d'objectif dans le film.
-        var probe: CameraProbe = source.probe(maxFps, Lens.TELE, hd = true, hdr = options.hdr)
+        var probe: CameraProbe = source.probe(maxFps, Lens.TELE, hd = true, hdr = options.hdr, p720 = options.p720)
         val dual = wantsWide && options.allowDual && !probe.config.tenBit && probe.widePhysicalId != null &&
             probe.wideAnalysisSize != null && probe.wideFocalPx1x > 0f
         // Repli si le téléphone n'offre pas les deux objectifs ensemble : une seule caméra qui surveille au zoom choisi et passe
         // au ×5 au départ d'un surfeur (zoom dynamique).
         val dynamic = wantsWide && !dual
-        if (dynamic) probe = source.probe(maxFps, Lens.MAIN, hd = true, hdr = options.hdr)
+        if (dynamic) probe = source.probe(maxFps, Lens.MAIN, hd = true, hdr = options.hdr, p720 = options.p720)
         watchZoom = if (dynamic) watch.coerceIn(probe.minZoom, probe.maxZoom) else null
         dualWatch = if (dual) watch else null
         if (dual) {
@@ -753,7 +753,7 @@ class RecordingEngine(private val context: Context) {
                 if (message != null) SessionLog.ev("témoin", message)
             }
             var firstSample = true
-            val wenc = HevcEncoder(CaptureConfig(1920, 1080, 30, WITNESS_BITRATE), object : HevcEncoder.Listener {
+            val wenc = HevcEncoder(CaptureConfig(1920, 1080, 30, if (options.p720) WITNESS_BITRATE / 2 else WITNESS_BITRATE), object : HevcEncoder.Listener {
                 override fun onFormat(format: android.media.MediaFormat) { rec.format = format }
                 override fun onSample(sample: EncodedSample) {
                     // Le témoin n'est déclaré actif qu'à l'arrivée de ses premières images, pas à la seule configuration.

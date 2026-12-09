@@ -39,9 +39,13 @@ data class SessionOptions(
     val subject: Subject = Subject.EVERYONE,
     /** Couleur du manchon que l'utilisateur porte pour être repéré parmi les surfeurs ; null = aucune. */
     val markerColor: com.surfcam.app.domain.detection.MarkerColor? = null,
+    /** Filmer en 720p (16 Mb/s) au lieu de 1080p (50 Mb/s) : environ trois fois moins de place. La détection ne change pas. */
+    val p720: Boolean = false,
 ) {
+    val qualityLabel: String get() = if (p720) "720p" else "1080p"
+
     /** Place approximative prise par une heure de session complète, en Go (1080p, 30 images/s, 50 Mb/s). */
-    fun gigabytesPerHour(): Int = Math.round(50 * 3600f / 8f / 1000f)
+    fun gigabytesPerHour(): Int = Math.round((if (p720) 16 else 50) * 3600f / 8f / 1000f)
 }
 
 enum class Subject { EVERYONE, ME }

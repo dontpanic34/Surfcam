@@ -32,6 +32,7 @@ class OptionsStore(context: Context) {
             wideWitness = prefs.getBoolean("wideWitness", d.wideWitness),
             followGimbal = prefs.getBoolean("followGimbal", d.followGimbal),
             ledBlink = prefs.getBoolean("ledBlink", d.ledBlink),
+            p720 = prefs.getBoolean("p720", d.p720),
             // Le manchon est abandonné : l'appli filme tout le monde, et l'on désigne ses vagues après la session.
             subject = Subject.EVERYONE,
             markerColor = null,
@@ -49,6 +50,7 @@ class OptionsStore(context: Context) {
             .putBoolean("wideWitness", o.wideWitness)
             .putBoolean("followGimbal", o.followGimbal)
             .putBoolean("ledBlink", o.ledBlink)
+            .putBoolean("p720", o.p720)
             .putString("subject", o.subject.name)
             .putString("markerColor", o.markerColor?.name)
             .apply()
