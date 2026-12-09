@@ -170,7 +170,7 @@ fun HomeScreen(
         }
     }
 
-    val qualityName = "1080p 30 i/s · ×5 optique"
+    val qualityName = "${options.qualityLabel} 30 i/s · ×5 optique"
     val gimbalName = if (gimbalState.connected) "gimbal connecté" else if (GimbalHub.hasSavedGimbal(context)) "gimbal éteint" else "sans gimbal"
 
     SurfCamTheme {
@@ -364,6 +364,9 @@ fun HomeScreen(
                 Heading(if (showAfterSession) "Pendant la session" else "Place")
                 ListCard {
                     SwitchRow("Garder toute la session", "≈ ${options.gigabytesPerHour()} Go par heure", options.fullSession, enabled = !running) { onOptionsChange(options.copy(fullSession = it)) }
+                    if (!showAfterSession) SwitchRow(
+                        "Filmer en 720p", "≈ 3 fois moins de place · la détection ne change pas", options.p720, enabled = !running,
+                    ) { onOptionsChange(options.copy(p720 = it)) }
                     // SurfCam 3 : seul le vrai choix (la place) reste ici ; le reste est toujours actif, réglable dans l'engrenage.
                     if (showAfterSession) SwitchRow("Écran noir après 1 min", "Économise la batterie", options.sleepScreen) { onOptionsChange(options.copy(sleepScreen = it)) }
                     if (showAfterSession) SwitchRow("Flash clignotant", "Pour voir de l'eau que ça filme", options.ledBlink) { onOptionsChange(options.copy(ledBlink = it)) }

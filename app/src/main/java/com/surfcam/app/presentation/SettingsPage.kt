@@ -93,6 +93,10 @@ fun SettingsPage(
             item { S3Section("Pendant la session") }
             item {
                 S3Group {
+                    S3Switch(
+                        "Filmer en 720p (place ×3)", "≈ ${options.copy(p720 = true).gigabytesPerHour()} Go/h au lieu de ${options.copy(p720 = false).gigabytesPerHour()} Go/h · la détection ne change pas",
+                        options.p720, enabled = !running,
+                    ) { onOptionsChange(options.copy(p720 = it)) }
                     S3Switch("Écran noir après 1 min", "Économise la batterie ; touche l'écran pour le rallumer", options.sleepScreen) { onOptionsChange(options.copy(sleepScreen = it)) }
                     S3Switch("Flash clignotant", "Pour voir de l'eau que ça filme", options.ledBlink) { onOptionsChange(options.copy(ledBlink = it)) }
                     S3Switch("Témoin large", "Filme tout le pic en même temps · ≈ 3,6 Go/h", options.wideWitness, enabled = !running) { onOptionsChange(options.copy(wideWitness = it)) }

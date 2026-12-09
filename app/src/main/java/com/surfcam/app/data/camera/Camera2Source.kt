@@ -227,7 +227,7 @@ class Camera2Source(context: Context) {
     private var closed = false
 
     /** Choisit la caméra, la définition et la cadence ; [maxFps] permet de retomber à 30 si 60 échoue. */
-    fun probe(maxFps: Int, lens: Lens, hd: Boolean = false, hdr: Boolean = false): CameraProbe {
+    fun probe(maxFps: Int, lens: Lens, hd: Boolean = false, hdr: Boolean = false, p720: Boolean = false): CameraProbe {
         var best: Pair<String, CameraCharacteristics>? = null
         var bestZoom = 0f
         for (id in manager.cameraIdList) {
@@ -263,7 +263,7 @@ class Camera2Source(context: Context) {
             ?: throw IllegalStateException("Caméra sans configuration de flux")
         val sizes = map.getOutputSizes(MediaCodec::class.java)
             ?: throw IllegalStateException("La caméra ne sait pas filmer vers l'encodeur")
-        val size = pickSize(sizes, hd)
+        val size = if (p720) sizes.firstOrNull { it.width == 1280 && it.height == 720 } ?: pickSize(sizes, hd) else pickSize(sizes, hd)
 
         val minFrameNs = map.getOutputMinFrameDuration(MediaCodec::class.java, size)
         val sizeMaxFps = if (minFrameNs > 0) (1_000_000_000L / minFrameNs).toInt() else 30
@@ -278,6 +278,8 @@ class Camera2Source(context: Context) {
         val bitrate = when {
             size.width >= 3840 && fps >= 60 -> 100_000_000
             size.width >= 3840 -> 80_000_000
+            // 720p (option « place » : environ trois fois moins de Go par heure).
+            size.width <= 1280 -> 16_000_000
             // 1080p : débit relevé (l'écume et l'eau en mouvement sont très coûteuses à coder ; 32 Mb/s donnait des blocs).
             fps >= 60 -> 70_000_000
             else -> 50_000_000

@@ -43,6 +43,7 @@ class RecordingService : Service() {
             lockExposure = intent?.getBooleanExtra(EXTRA_LOCK_EXPOSURE, false) == true,
             hdr = intent?.getBooleanExtra(EXTRA_HDR, false) == true,
             wideWitness = intent?.getBooleanExtra(EXTRA_WIDE_WITNESS, false) == true,
+            p720 = intent?.getBooleanExtra(EXTRA_P720, false) == true,
             followGimbal = intent?.getBooleanExtra(EXTRA_FOLLOW_GIMBAL, false) == true,
             ledBlink = intent?.getBooleanExtra(EXTRA_LED, true) != false,
             subject = if (intent?.getStringExtra(EXTRA_SUBJECT) == "ME") com.surfcam.app.data.engine.Subject.ME else com.surfcam.app.data.engine.Subject.EVERYONE,
@@ -104,6 +105,7 @@ class RecordingService : Service() {
         const val EXTRA_LOCK_EXPOSURE = "lock_exposure"
         const val EXTRA_HDR = "hdr10"
         const val EXTRA_WIDE_WITNESS = "wide_witness"
+        const val EXTRA_P720 = "p720"
         const val EXTRA_FOLLOW_GIMBAL = "follow_gimbal"
         const val EXTRA_LED = "led"
         const val EXTRA_SUBJECT = "subject"
