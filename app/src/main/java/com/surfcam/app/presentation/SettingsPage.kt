@@ -142,6 +142,9 @@ fun SettingsPage(
             item {
                 S3Group {
                     S3Row("Exporter une journée vers Drive", "Vidéos, rapports, journaux du jour choisi") { showExport = true }
+                    S3Row("Envoyer le rapport (sans vidéos)", "Rapport, journal de capteurs : quelques Mo, à joindre dans la conversation") {
+                        note = try { SessionShare.shareReportsOnly(context) } catch (e: Exception) { "Envoi impossible : ${e.message}" }
+                    }
                     S3Row("Tout partager de la dernière session", "Vagues, refusées, session, rapports, journal") {
                         note = try { SessionShare.shareEverything(context) } catch (e: Exception) { "Partage impossible : ${e.message}" }
                     }

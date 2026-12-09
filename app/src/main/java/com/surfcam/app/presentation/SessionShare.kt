@@ -21,6 +21,23 @@ object SessionShare {
      * Mode test : TOUT ce que la dernière session a produit — vagues gardées, vagues refusées, fichiers de session complète,
      * rapport de session, rapports de chaque clip, journal de capteurs — pour l'envoyer d'un coup dans le Drive.
      */
+    /** Le rapport de la dernière session, les rapports de clips et le journal de capteurs, sans aucune vidéo (quelques Mo). */
+    fun shareReportsOnly(context: Context): String? {
+        val uris = ArrayList<Uri>()
+        SessionLog.lastExport(context)?.first?.let(uris::add)
+        uris += SessionLog.clipReportUris(context)
+        context.getSharedPreferences("rapport", Context.MODE_PRIVATE).getString("journalUri", null)?.let { uris += Uri.parse(it) }
+        if (uris.isEmpty()) return "Rien à envoyer : fais d'abord une session."
+        val send = Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+            type = "text/plain"
+            putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+            putExtra(Intent.EXTRA_SUBJECT, "SurfCam : rapport de la dernière session (sans vidéos)")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        context.startActivity(Intent.createChooser(send, "Envoyer le rapport").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        return null
+    }
+
     fun shareEverything(context: Context): String? {
         val uris = ArrayList<Uri>()
         SessionLog.lastExport(context)?.first?.let(uris::add)

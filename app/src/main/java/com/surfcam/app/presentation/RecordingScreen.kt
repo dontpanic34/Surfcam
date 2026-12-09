@@ -558,6 +558,11 @@ private fun ZoomDial(state: EngineState, engine: RecordingEngine, modifier: Modi
                     val start = 18.dp.toPx()
                     val span = size.width - 2 * start
                     fun zoomAt(x: Float) = kotlin.math.exp(lnMin + ((x - start) / span).coerceIn(0f, 1f) * (lnMax - lnMin)).toFloat()
+                    // Le téléphone ne passe sur le vrai téléobjectif qu'à ×5,0 tout rond : on colle sur les chiffres (×4,8 → ×5).
+                    fun snap(z: Float): Float {
+                        val near = labels.minByOrNull { kotlin.math.abs(kotlin.math.ln(it / z)) } ?: return z
+                        return if (kotlin.math.abs(kotlin.math.ln(near / z)) < 0.05f || (near == 5f && z >= 4.7f)) near else z
+                    }
                     awaitEachGesture {
                         val down = awaitFirstDown()
                         val x0 = down.position.x
@@ -572,11 +577,16 @@ private fun ZoomDial(state: EngineState, engine: RecordingEngine, modifier: Modi
                             if (moved) {
                                 // Glisser : la règle se déplace sous le doigt (vers la gauche = zoom plus fort).
                                 val ln = (kotlin.math.ln(z0) + dx / span * (lnMax - lnMin)).coerceIn(lnMin, lnMax)
-                                engine.setZoom(kotlin.math.exp(ln))
+                                engine.setZoom(snap(kotlin.math.exp(ln)))
                             }
                             c.consume()
                         }
-                        if (!moved) engine.setZoom(zoomAt(x0))
+                        if (!moved) {
+                            // Toucher près d'un chiffre : exactement ce zoom.
+                            val z = zoomAt(x0)
+                            val near = labels.minByOrNull { kotlin.math.abs(kotlin.math.ln(it / z)) }
+                            engine.setZoom(if (near != null && kotlin.math.abs(kotlin.math.ln(near / z)) < 0.18f) near else snap(z))
+                        }
                     }
                 },
         ) {
