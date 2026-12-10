@@ -96,6 +96,7 @@ internal fun ExportDayScreen(exporter: Exporter, day: java.time.LocalDate, onClo
     var runBytesTotal by remember { mutableStateOf(0L) }
     var runBytesDone by remember { mutableStateOf(0L) }
     var runCurrent by remember { mutableStateOf(0L) }
+    var runStartMs by remember { mutableStateOf(0L) }
     var folderOk by remember { mutableStateOf(true) }
     val dayLabel = remember(day) { day.format(java.time.format.DateTimeFormatter.ofPattern("EEEE d MMMM", java.util.Locale.FRENCH)).replaceFirstChar { it.uppercase() } }
 
@@ -132,6 +133,7 @@ internal fun ExportDayScreen(exporter: Exporter, day: java.time.LocalDate, onClo
         todo.forEach { tiles[keyOf(it)] = Tile.Queued }
         runTotal = todo.size; runDone = 0
         runBytesTotal = todo.sumOf { it.size.coerceAtLeast(0L) }; runBytesDone = 0L; runCurrent = 0L
+        runStartMs = android.os.SystemClock.elapsedRealtime()
         scope.launch {
             for (item in todo) {
                 if (stop) break
@@ -204,7 +206,14 @@ internal fun ExportDayScreen(exporter: Exporter, day: java.time.LocalDate, onClo
                                     Text("${runTotal - runDone} restant(s) · ${gigabytesOf(runBytesTotal - doneBytes)}", color = SurfColors.Muted, fontSize = 12.sp)
                                 }
                                 LinearProgressIndicator(progress = { frac }, modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)), color = CWait, trackColor = SurfColors.Card)
-                                Text("${(frac * 100).toInt()} % · garde l'écran ouvert", color = SurfColors.Muted, fontSize = 11.sp)
+                                // Temps restant d'après le débit moyen depuis le début de l'envoi (affiché après 10 s et 5 Mo).
+                                val elapsed = android.os.SystemClock.elapsedRealtime() - runStartMs
+                                val eta = if (elapsed > 10_000 && doneBytes > 5_000_000L) ((runBytesTotal - doneBytes).toDouble() * elapsed / doneBytes / 1000).toLong() else -1L
+                                val speed = if (elapsed > 10_000) doneBytes / 1e6 / (elapsed / 1000.0) else 0.0
+                                Text(
+                                    "${(frac * 100).toInt()} %" + (if (eta >= 0) " · encore ${durationOf(eta)} · ${"%.1f".format(speed).replace('.', ',')} Mo/s" else " · calcul du temps restant…") + " · garde l'écran ouvert",
+                                    color = SurfColors.Muted, fontSize = 11.sp,
+                                )
                             }
                             Text("Arrêter", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold,
                                 modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(CFail).clickable { stop = true }.padding(horizontal = 14.dp, vertical = 10.dp))
@@ -335,3 +344,9 @@ private fun shortName(name: String, day: java.time.LocalDate): String =
     name.removeSuffix(".mp4").removePrefix("$day ").replace(Regex("^\\d{2}h\\d{2} - "), "")
 
 private fun gigabytesOf(bytes: Long) = if (bytes >= 1_000_000_000L) "%.1f Go".format(bytes / 1e9).replace('.', ',') else "${bytes / 1_000_000L} Mo"
+
+private fun durationOf(sec: Long): String = when {
+    sec < 60 -> "moins d'1 min"
+    sec < 3600 -> "${(sec + 30) / 60} min"
+    else -> "${sec / 3600} h ${"%02d".format((sec % 3600) / 60)}"
+}

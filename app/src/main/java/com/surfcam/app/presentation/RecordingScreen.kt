@@ -17,6 +17,9 @@ import android.os.PowerManager
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.ui.graphics.StrokeCap
@@ -92,6 +95,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.launch
 import com.surfcam.app.data.engine.EngineState
 import com.surfcam.app.data.engine.Phase
 import com.surfcam.app.data.engine.RecordingEngine
@@ -186,7 +190,7 @@ fun RecordingScreen(
                     modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).padding(8.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Viewfinder(engine, state, hasCamera, Modifier.weight(1f).fillMaxHeight())
+                    Viewfinder(engine, state, hasCamera, Modifier.weight(1f).fillMaxHeight(), onBack = onOpenHome)
                     SideControls(
                         state, running, options, onOptionsChange, engine,
                         onOpenLibrary, onOpenHome, { showInfo = true }, startGuarded, onStopSession,
@@ -206,7 +210,7 @@ fun RecordingScreen(
 // ---------------------------------------------------------------------------------------------
 
 @Composable
-private fun Viewfinder(engine: RecordingEngine, state: EngineState, hasCamera: Boolean, modifier: Modifier) {
+private fun Viewfinder(engine: RecordingEngine, state: EngineState, hasCamera: Boolean, modifier: Modifier, onBack: () -> Unit = {}) {
     val context = LocalContext.current
     val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
     val running = state.phase == Phase.RUNNING
@@ -221,6 +225,15 @@ private fun Viewfinder(engine: RecordingEngine, state: EngineState, hasCamera: B
     }
     var drawingPeak by remember { mutableStateOf(false) }
     var leveling by remember { mutableStateOf(false) }
+    val gimbalState by remember { com.surfcam.app.data.gimbal.GimbalHub.link(context) }.state.collectAsStateWithLifecycle()
+    val gimbalConnected = gimbalState.connected
+    // À l'aperçu, on se relie au gimbal déjà choisi : les réglages d'horizon sont alors disponibles avant de lancer.
+    LaunchedEffect(preview) {
+        val address = context.getSharedPreferences("gimbal", android.content.Context.MODE_PRIVATE).getString("address", null)
+        val link = com.surfcam.app.data.gimbal.GimbalHub.link(context)
+        val allowed = androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.BLUETOOTH_CONNECT) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        if (preview && address != null && allowed && !link.state.value.connected && !link.state.value.connecting) link.connect(address)
+    }
     LaunchedEffect(leveling) { if (leveling) { delay(12_000); leveling = false } }
     LaunchedEffect(state.message) { if (state.message != null) leveling = false }
 
@@ -317,12 +330,24 @@ private fun Viewfinder(engine: RecordingEngine, state: EngineState, hasCamera: B
             Text("Autorise l'accès à la caméra pour voir l'image", color = SurfColors.Muted, style = MaterialTheme.typography.bodyLarge)
         }
 
-        // ---- Bandeau du haut : état à gauche ; objectif, niveau et batterie à droite. ----
+        // ---- Bandeau du haut : retour et état à gauche ; inclinaison et batteries à droite. ----
+        var manualLevel by remember { mutableStateOf(false) }
+        LaunchedEffect(state.message) {
+            // Le redressement automatique n'a pas suffi : les flèches de réglage manuel apparaissent.
+            val m = state.message ?: return@LaunchedEffect
+            if (m.contains("pas tout à fait droit") || m.contains("n'a pas réagi")) manualLevel = true
+        }
         Row(
             Modifier.align(Alignment.TopStart).fillMaxWidth().padding(12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            if (!running) {
+                Box(
+                    Modifier.size(40.dp).clip(CircleShape).background(SurfColors.Night.copy(alpha = 0.7f)).clickable(onClick = onBack),
+                    contentAlignment = Alignment.Center,
+                ) { Text("‹", color = SurfColors.Foam, fontSize = 24.sp, fontWeight = FontWeight.Bold) }
+            }
             if (state.clipActive) {
                 Row(
                     Modifier.clip(RoundedCornerShape(50)).background(SurfColors.Alert).padding(horizontal = 11.dp, vertical = 6.dp),
@@ -343,34 +368,46 @@ private fun Viewfinder(engine: RecordingEngine, state: EngineState, hasCamera: B
                 InfoChip("%d:%02d:%02d · %d vague%s".format(secs / 3600, secs / 60 % 60, secs % 60, state.waves, if (state.waves > 1) "s" else ""), SurfColors.Foam)
             }
             Spacer(Modifier.weight(1f))
-            val tele = state.lens == com.surfcam.app.data.camera.Lens.TELE
-            InfoChip(
-                when {
-                    tele && state.opticalZoom -> "×5 optique"
-                    tele -> "×5 non confirmé"
-                    else -> "×" + String.format(java.util.Locale.US, "%.1f", state.zoom).removeSuffix(".0").replace('.', ',')
-                },
-                when {
-                    tele && state.opticalZoom -> SurfColors.Ok
-                    tele -> SurfColors.Alert
-                    else -> SurfColors.Foam
-                },
-            )
+            // Objectif : affiché seulement s'il y a un problème (×5 non confirmé pendant la session).
+            if (running && state.lens == com.surfcam.app.data.camera.Lens.TELE && !state.opticalZoom) InfoChip("×5 non confirmé", SurfColors.Alert)
+            // Inclinaison seule : un toucher redresse tout seul ; un appui long montre les flèches de réglage manuel.
             horizon?.takeIf { kotlin.math.abs(it) <= 30f }?.let { angle ->
-                InfoChip("Niveau " + "%+.1f°".format(angle).replace('.', ','), levelColor(angle))
+                val tilted = kotlin.math.abs(angle) > 0.3f
+                Text(
+                    if (leveling) "…" else "%+.1f°".format(angle).replace('.', ','),
+                    color = if (leveling) SurfColors.Aqua else levelColor(angle), fontSize = 15.sp, fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.widthIn(min = 64.dp).clip(RoundedCornerShape(50)).background(SurfColors.Night.copy(alpha = 0.85f))
+                        .border(1.dp, if (tilted && !leveling) levelColor(angle).copy(alpha = 0.7f) else Color.Transparent, RoundedCornerShape(50))
+                        .pointerInput(tilted, leveling, state.clipActive) {
+                            detectTapGestures(
+                                onTap = {
+                                    if (tilted && !leveling && !state.clipActive) {
+                                        leveling = true
+                                        engine.levelNow(rotationDegrees)
+                                        haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                                    }
+                                },
+                                onLongPress = { manualLevel = !manualLevel },
+                            )
+                        }
+                        .padding(horizontal = 14.dp, vertical = 9.dp),
+                )
             }
-            device?.let { d ->
-                val t = d.temperatureC
-                val hot = state.thermalStatus > PowerManager.THERMAL_STATUS_LIGHT
-                val low = d.batteryPercent in 0..15 && !d.charging
-                if (!running || hot || low || (t != null && t >= 40f)) {
-                    val color = when {
-                        low -> SurfColors.Alert
-                        t != null && hot -> if (temperatureColor(t) == SurfColors.Ok) thermalColor(state.thermalStatus) else temperatureColor(t)
-                        t != null -> temperatureColor(t)
-                        else -> SurfColors.Foam
-                    }
-                    InfoChip((t?.let { "%.0f° · ".format(it) } ?: "") + (if (d.batteryPercent >= 0) "${d.batteryPercent} %" else ""), color)
+            // Batteries : téléphone (et sa température), puis gimbal.
+            val d = device
+            val parts = buildList {
+                if (d != null && d.batteryPercent >= 0) add(Triple("Tél", "${d.batteryPercent} %" + (d.temperatureC?.let { " · %.0f°".format(it) } ?: ""),
+                    if (d.batteryPercent in 0..15 && !d.charging) SurfColors.Alert else d.temperatureC?.let { temperatureColor(it) } ?: SurfColors.Foam))
+                if (gimbalConnected) gimbalState.battery?.let { b -> add(Triple("Gimbal", "$b %", if (b <= 15) SurfColors.Alert else SurfColors.Foam)) }
+            }
+            if (parts.isNotEmpty()) Row(
+                Modifier.clip(RoundedCornerShape(50)).background(SurfColors.Night.copy(alpha = 0.8f)).padding(horizontal = 12.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically,
+            ) {
+                parts.forEach { (label, value, color) ->
+                    Text(label, color = SurfColors.Muted, fontSize = 11.sp)
+                    Text(value, color = color, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
         }
@@ -378,20 +415,13 @@ private fun Viewfinder(engine: RecordingEngine, state: EngineState, hasCamera: B
         // ---- Messages, sous le bandeau du haut, centrés. ----
         val notice = banner(state)
         // Un message d'erreur reste affiché tant que la session n'a pas redémarré : il ne disparaît plus tout seul.
-        LaunchedEffect(notice?.first, state.phase) { if (notice != null && state.phase != Phase.ERROR) { delay(15_000); engine.dismissNotice() } }
+        LaunchedEffect(notice?.first, state.phase) { if (notice != null && state.phase != Phase.ERROR) { delay(4_000); engine.dismissNotice() } }
         Column(
             Modifier.align(Alignment.TopCenter).padding(top = 58.dp).fillMaxWidth(0.62f),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             if (running && state.followNote.isNotEmpty()) InfoChip(state.followNote, SurfColors.Foam)
-            if (preview && notice == null && horizon?.let { kotlin.math.abs(it) > 1.5f && kotlin.math.abs(it) <= 30f } == true) {
-                Text(
-                    com.surfcam.app.data.gimbal.OsmoMobileLink.ROLL_ADVICE, color = SurfColors.Warn, fontSize = 12.sp, maxLines = 3,
-                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                    modifier = Modifier.clip(RoundedCornerShape(12.dp)).background(SurfColors.Night.copy(alpha = 0.9f)).padding(horizontal = 14.dp, vertical = 8.dp),
-                )
-            }
             notice?.let { (text, color) ->
                 Text(
                     text, color = color, fontSize = 13.sp, maxLines = 3, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
@@ -407,28 +437,9 @@ private fun Viewfinder(engine: RecordingEngine, state: EngineState, hasCamera: B
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            if (preview) {
-                val zone by engine.peakZone.collectAsStateWithLifecycle()
-                ActionChip(
-                    when {
-                        drawingPeak -> "Annuler"
-                        zone != null -> "Pic : %.0f° · retracer".format(zone!!.second - zone!!.first)
-                        else -> "Définir le pic"
-                    },
-                    highlighted = zone != null && !drawingPeak,
-                ) {
-                    if (drawingPeak) drawingPeak = false else { engine.clearPeakZone(); drawingPeak = true }
-                }
-            }
-            // Le gimbal ne se laisse pas commander en roulis (mesuré) : le bouton n'existe que si cela redevient possible.
-            if (com.surfcam.app.data.gimbal.OsmoMobileLink.ROLL_COMMAND_WORKS && !state.clipActive && !drawingPeak) {
-                ActionChip(if (leveling) "Mise à niveau…" else "Mettre de niveau", highlighted = false) {
-                    if (!leveling) {
-                        leveling = true
-                        engine.levelNow(rotationDegrees)
-                        haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
-                    }
-                }
+            // Horizon : ↺ / ↻ par pas de 1° ou 0,1° (appui long = répété), et « Auto » d'après le capteur de gravité.
+            if (manualLevel && gimbalConnected && !state.clipActive && !drawingPeak) {
+                HorizonControl(onNudge = { d -> engine.nudgeHorizon(d); haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove) })
             }
             if (running) {
                 var talking by remember { mutableStateOf(false) }
@@ -457,9 +468,49 @@ private fun Viewfinder(engine: RecordingEngine, state: EngineState, hasCamera: B
                 ActionChip("Remettre la mise au point auto", highlighted = false) { engine.setFocusMode(com.surfcam.app.data.camera.Camera2Source.FocusMode.AUTO) }
             }
             Spacer(Modifier.weight(1f))
-            if (preview) ZoomPresets(state, engine)
         }
+        if (preview) ZoomDial(state, engine, Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp))
     }
+}
+
+/**
+ * Réglage de l'horizon sur l'écran de tournage : l'angle actuel au centre (vert quand c'est droit), ↺ / ↻ pour tourner l'image,
+ * le pas (1° ou 0,1°) et « Auto ». Un appui long sur une flèche répète le pas.
+ */
+@Composable
+private fun HorizonControl(onNudge: (Float) -> Unit) {
+    var fine by remember { mutableStateOf(false) }
+    val step = if (fine) 0.1f else 1f
+    val shape = RoundedCornerShape(50)
+    Row(
+        Modifier.clip(shape).background(SurfColors.Night.copy(alpha = 0.82f)).border(1.dp, Color.White.copy(alpha = 0.16f), shape),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RepeatButton("↺", "Tourner l'horizon à gauche") { onNudge(step) }
+        RepeatButton("↻", "Tourner l'horizon à droite") { onNudge(-step) }
+        Text(
+            if (fine) "0,1°" else "1°", color = SurfColors.Foam, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.clip(shape).clickable { fine = !fine }.background(Color.White.copy(alpha = 0.10f)).padding(horizontal = 10.dp, vertical = 7.dp),
+        )
+    }
+}
+
+/** Bouton rond : un appui = une fois ; appui long = répété toutes les 0,25 s. */
+@Composable
+private fun RepeatButton(symbol: String, description: String, onStep: () -> Unit) {
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val latest = androidx.compose.runtime.rememberUpdatedState(onStep)
+    Box(
+        Modifier.size(44.dp).clip(CircleShape).pointerInput(Unit) {
+            detectTapGestures(onPress = {
+                latest.value()
+                val job = scope.launch { delay(450); while (true) { latest.value(); delay(250) } }
+                tryAwaitRelease()
+                job.cancel()
+            })
+        },
+        contentAlignment = Alignment.Center,
+    ) { Text(symbol, color = SurfColors.Foam, fontSize = 22.sp, fontWeight = FontWeight.Bold) }
 }
 
 /** Un bouton posé sur l'image : pastille sombre, texte clair ; claire quand l'action est en cours ou faite. */
@@ -481,6 +532,92 @@ private fun ActionChip(text: String, highlighted: Boolean, onClick: () -> Unit) 
 }
 
 /** Avant de lancer : ×1, ×2 et ×5 pour viser. Pendant le tournage, l'appli est toujours au ×5 optique. */
+/**
+ * Zoom à la manière de Google Caméra : la valeur dans une pastille, au-dessus d'une règle graduée (1 · 2 · 5) qu'on fait glisser
+ * pour un réglage continu ; toucher un chiffre y va directement. Échelle logarithmique, comme sur le Pixel.
+ */
+@Composable
+private fun ZoomDial(state: EngineState, engine: RecordingEngine, modifier: Modifier = Modifier) {
+    val minZ = state.minZoom.coerceAtLeast(0.5f)
+    val maxZ = minOf(state.maxZoom, 5f)
+    if (maxZ <= minZ + 0.05f) return
+    val lnMin = kotlin.math.ln(minZ)
+    val lnMax = kotlin.math.ln(maxZ)
+    val zoom = rememberUpdatedState(state.zoom)
+    val labels = listOf(0.5f, 1f, 2f, 5f).filter { it >= minZ - 0.01f && it <= maxZ + 0.01f }
+    val widthDp = 300.dp
+    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+            "×" + "%.1f".format(state.zoom).replace('.', ',').removeSuffix(",0"),
+            color = SurfColors.Night, fontSize = 15.sp, fontWeight = FontWeight.Bold,
+            modifier = Modifier.clip(RoundedCornerShape(50)).background(Color(0xFFFFE0CC)).padding(horizontal = 14.dp, vertical = 6.dp),
+        )
+        Box(
+            Modifier.width(widthDp).height(50.dp).clip(RoundedCornerShape(50)).background(Color(0xCC1A1210))
+                .pointerInput(minZ, maxZ) {
+                    val start = 18.dp.toPx()
+                    val span = size.width - 2 * start
+                    fun zoomAt(x: Float) = kotlin.math.exp(lnMin + ((x - start) / span).coerceIn(0f, 1f) * (lnMax - lnMin)).toFloat()
+                    // Le téléphone ne passe sur le vrai téléobjectif qu'à ×5,0 tout rond : on colle sur les chiffres (×4,8 → ×5).
+                    fun snap(z: Float): Float {
+                        val near = labels.minByOrNull { kotlin.math.abs(kotlin.math.ln(it / z)) } ?: return z
+                        return if (kotlin.math.abs(kotlin.math.ln(near / z)) < 0.05f || (near == 5f && z >= 4.7f)) near else z
+                    }
+                    awaitEachGesture {
+                        val down = awaitFirstDown()
+                        val x0 = down.position.x
+                        val z0 = zoom.value
+                        var moved = false
+                        while (true) {
+                            val ev = awaitPointerEvent()
+                            val c = ev.changes.firstOrNull() ?: break
+                            if (!c.pressed) break
+                            val dx = c.position.x - x0
+                            if (kotlin.math.abs(dx) > 6f) moved = true
+                            if (moved) {
+                                // Glisser : la règle se déplace sous le doigt (vers la gauche = zoom plus fort).
+                                val ln = (kotlin.math.ln(z0) + dx / span * (lnMax - lnMin)).coerceIn(lnMin, lnMax)
+                                engine.setZoom(snap(kotlin.math.exp(ln)))
+                            }
+                            c.consume()
+                        }
+                        if (!moved) {
+                            // Toucher près d'un chiffre : exactement ce zoom.
+                            val z = zoomAt(x0)
+                            val near = labels.minByOrNull { kotlin.math.abs(kotlin.math.ln(it / z)) }
+                            engine.setZoom(if (near != null && kotlin.math.abs(kotlin.math.ln(near / z)) < 0.18f) near else snap(z))
+                        }
+                    }
+                },
+        ) {
+            Canvas(Modifier.fillMaxSize()) {
+                val start = 18.dp.toPx()
+                val span = size.width - 2 * start
+                fun xOf(z: Float) = start + ((kotlin.math.ln(z) - lnMin) / (lnMax - lnMin)) * span
+                // Graduations fines tous les 0,1 (ln), plus hautes aux chiffres.
+                var z = minZ
+                while (z <= maxZ + 0.001f) {
+                    val x = xOf(z)
+                    val major = labels.any { kotlin.math.abs(it - z) < 0.04f }
+                    drawLine(Color(0x99FFFFFF), Offset(x, size.height * (if (major) 0.18f else 0.26f)), Offset(x, size.height * 0.48f), strokeWidth = (if (major) 2f else 1.2f) * density)
+                    z += if (z < 1f) 0.1f else if (z < 2f) 0.1f else 0.25f
+                }
+                val xc = xOf(state.zoom.coerceIn(minZ, maxZ))
+                drawRoundRect(Color(0xFFFFE0CC), Offset(xc - 3.dp.toPx(), size.height * 0.12f), androidx.compose.ui.geometry.Size(6.dp.toPx(), size.height * 0.42f), androidx.compose.ui.geometry.CornerRadius(3.dp.toPx()))
+            }
+            labels.forEach { l ->
+                val f = ((kotlin.math.ln(l) - lnMin) / (lnMax - lnMin))
+                Text(
+                    "%.1f".format(l).replace('.', ',').removeSuffix(",0"),
+                    color = Color(0xFFE8C9B8), fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.align(Alignment.BottomStart).padding(bottom = 4.dp)
+                        .offset(x = 18.dp + (widthDp - 36.dp) * f - 6.dp),
+                )
+            }
+        }
+    }
+}
+
 @Composable
 private fun ZoomPresets(state: EngineState, engine: RecordingEngine) {
     val presets = listOf(1f, 2f, 5f).filter { it <= state.maxZoom + 0.01f }
@@ -675,14 +812,6 @@ private fun SideControls(
                     )
                 }
             }
-            if (!running) {
-                RoundIcon(36.dp, on = false, onClick = onOpenHome) { tint ->
-                    // Flèche vers la gauche : retour à l'accueil.
-                    drawLine(tint, Offset(center.x + 8.dp.toPx(), center.y), Offset(center.x - 8.dp.toPx(), center.y), strokeWidth = 2.5.dp.toPx(), cap = StrokeCap.Round)
-                    drawLine(tint, Offset(center.x - 8.dp.toPx(), center.y), Offset(center.x - 2.dp.toPx(), center.y - 6.dp.toPx()), strokeWidth = 2.5.dp.toPx(), cap = StrokeCap.Round)
-                    drawLine(tint, Offset(center.x - 8.dp.toPx(), center.y), Offset(center.x - 2.dp.toPx(), center.y + 6.dp.toPx()), strokeWidth = 2.5.dp.toPx(), cap = StrokeCap.Round)
-                }
-            }
             if (running && state.gimbalStatus != null) {
                 RoundIcon(36.dp, on = state.followEnabled, warn = state.gimbalStatus?.startsWith("Gimbal connecté") != true, onClick = { engine.setFollowEnabled(!state.followEnabled) }) { tint ->
                     drawLine(tint, Offset(center.x - 9.dp.toPx(), center.y), Offset(center.x + 9.dp.toPx(), center.y), strokeWidth = 2.dp.toPx(), cap = StrokeCap.Round)
@@ -712,17 +841,27 @@ private fun SideControls(
             }
         }
 
-        // Vignette des vidéos, en bas à droite comme dans Google Caméra.
+        // Vignette de la dernière vague, en bas à droite comme dans Google Caméra.
+        val lastThumb by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, state.waves, running) {
+            value = withContext(Dispatchers.IO) {
+                try {
+                    val lib = com.surfcam.app.data.library.VideoLibrary(context)
+                    lib.list().filter { !it.pending && com.surfcam.app.domain.library.CleanupPlanner.isWave(it.name) }.maxByOrNull { it.modifiedMs }
+                        ?.let { lib.thumbnail(it, 160, 160) }?.asImageBitmap()
+                } catch (_: Exception) { null }
+            }
+        }
         Box(
             Modifier
-                .size(48.dp)
-                .clip(RoundedCornerShape(10.dp))
+                .size(56.dp)
+                .clip(CircleShape)
                 .background(MaterialTheme.colorScheme.surfaceVariant)
-                .border(1.dp, Color(0xFF3B5565), RoundedCornerShape(10.dp))
+                .border(2.dp, Color(0x55FFFFFF), CircleShape)
                 .clickable(onClick = onOpenLibrary),
             contentAlignment = Alignment.Center,
         ) {
-            Canvas(Modifier.size(22.dp)) {
+            lastThumb?.let { androidx.compose.foundation.Image(it, null, contentScale = androidx.compose.ui.layout.ContentScale.Crop, modifier = Modifier.fillMaxSize()) }
+            if (lastThumb == null) Canvas(Modifier.size(22.dp)) {
                 val tri = Path().apply {
                     moveTo(size.width * 0.28f, size.height * 0.15f)
                     lineTo(size.width * 0.28f, size.height * 0.85f)
