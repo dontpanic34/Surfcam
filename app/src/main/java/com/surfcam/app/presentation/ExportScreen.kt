@@ -90,6 +90,12 @@ internal fun ExportDayScreen(exporter: Exporter, day: java.time.LocalDate, onClo
     var running by remember { mutableStateOf(false) }
     var stop by remember { mutableStateOf(false) }
     var banner by remember { mutableStateOf<String?>(null) }
+    // Avancement global de l'envoi : fichiers traités / total, octets envoyés / total.
+    var runTotal by remember { mutableStateOf(0) }
+    var runDone by remember { mutableStateOf(0) }
+    var runBytesTotal by remember { mutableStateOf(0L) }
+    var runBytesDone by remember { mutableStateOf(0L) }
+    var runCurrent by remember { mutableStateOf(0L) }
     var folderOk by remember { mutableStateOf(true) }
     val dayLabel = remember(day) { day.format(java.time.format.DateTimeFormatter.ofPattern("EEEE d MMMM", java.util.Locale.FRENCH)).replaceFirstChar { it.uppercase() } }
 
@@ -124,14 +130,18 @@ internal fun ExportDayScreen(exporter: Exporter, day: java.time.LocalDate, onClo
         stop = false
         banner = null
         todo.forEach { tiles[keyOf(it)] = Tile.Queued }
+        runTotal = todo.size; runDone = 0
+        runBytesTotal = todo.sumOf { it.size.coerceAtLeast(0L) }; runBytesDone = 0L; runCurrent = 0L
         scope.launch {
             for (item in todo) {
                 if (stop) break
                 val k = keyOf(item)
                 tiles[k] = Tile.Sending(0f)
+                runCurrent = 0L
                 val error = withContext(Dispatchers.IO) {
-                    exporter.sendOne(item, onBytes = { b -> tiles[k] = Tile.Sending(if (item.size > 0) (b.toFloat() / item.size).coerceIn(0f, 1f) else 1f) }, cancelled = { stop })
+                    exporter.sendOne(item, onBytes = { b -> runCurrent = b; tiles[k] = Tile.Sending(if (item.size > 0) (b.toFloat() / item.size).coerceIn(0f, 1f) else 1f) }, cancelled = { stop })
                 }
+                runDone++; runBytesDone += item.size.coerceAtLeast(0L); runCurrent = 0L
                 if (error == null) { tiles[k] = Tile.Sent; selected.remove(k) }
                 else {
                     tiles[k] = Tile.Failed(error)
@@ -186,7 +196,16 @@ internal fun ExportDayScreen(exporter: Exporter, day: java.time.LocalDate, onClo
                                     .clickable(enabled = sel.isNotEmpty() && folderOk) { send() }.padding(horizontal = 12.dp, vertical = 10.dp),
                             )
                         } else {
-                            Text("Envoi en cours… garde l'écran ouvert", color = CWait, fontSize = 13.sp, modifier = Modifier.weight(1f).padding(vertical = 10.dp))
+                            val doneBytes = (runBytesDone + runCurrent).coerceAtMost(runBytesTotal)
+                            val frac = if (runBytesTotal > 0) doneBytes.toFloat() / runBytesTotal else if (runTotal > 0) runDone.toFloat() / runTotal else 0f
+                            Column(Modifier.weight(1f).padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text("$runDone / $runTotal fichiers", color = SurfColors.Foam, fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                                    Text("${runTotal - runDone} restant(s) · ${gigabytesOf(runBytesTotal - doneBytes)}", color = SurfColors.Muted, fontSize = 12.sp)
+                                }
+                                LinearProgressIndicator(progress = { frac }, modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)), color = CWait, trackColor = SurfColors.Card)
+                                Text("${(frac * 100).toInt()} % · garde l'écran ouvert", color = SurfColors.Muted, fontSize = 11.sp)
+                            }
                             Text("Arrêter", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold,
                                 modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(CFail).clickable { stop = true }.padding(horizontal = 14.dp, vertical = 10.dp))
                         }
