@@ -216,6 +216,53 @@ class Exporter(context: Context) {
         return out
     }
 
+    /** Place libre sur le téléphone : l'appli Drive garde une copie de chaque fichier tant qu'elle ne l'a pas envoyé. */
+    fun phoneFreeBytes(): Long = try { android.os.StatFs(android.os.Environment.getDataDirectory().path).availableBytes } catch (_: Exception) { Long.MAX_VALUE }
+
+    private val folderCache = HashMap<String, String>()
+
+    /**
+     * Envoie un seul fichier dans le dossier d'export, en suivant l'avancement ([onBytes] reçoit les octets copiés). Ne
+     * renvoie pas un fichier déjà présent avec la même taille. Vérifie la taille après copie. Rend null si c'est bon, sinon
+     * la raison de l'échec, en clair.
+     */
+    fun sendOne(item: Item, onBytes: (Long) -> Unit, cancelled: () -> Boolean = { false }): String? {
+        val tree = folder() ?: return "Choisis d'abord le dossier d'export."
+        return try {
+            val rootId = DocumentsContract.getTreeDocumentId(tree)
+            val dirId = folderCache.getOrPut(item.folder) { ensureFolder(tree, rootId, item.folder) }
+            val old = children(tree, dirId)[item.name]
+            if (!item.alwaysResend && old != null && old.second >= item.size && old.second > 0L) { onBytes(item.size); return null }
+            if (item.size > 0 && phoneFreeBytes() < item.size + 300_000_000L) return "téléphone presque plein : laisse l'appli Drive finir d'envoyer, puis reprends"
+            val dirUri = DocumentsContract.buildDocumentUriUsingTree(tree, dirId)
+            val mime = if (item.name.endsWith(".mp4")) "video/mp4" else if (item.name.endsWith(".jpg")) "image/jpeg" else if (item.name.endsWith(".m4a")) "audio/mp4" else "text/plain"
+            val target = old?.let { DocumentsContract.buildDocumentUriUsingTree(tree, it.first) }
+                ?: DocumentsContract.createDocument(resolver, dirUri, mime, item.name) ?: return "création du fichier refusée par Drive"
+            val input = item.open() ?: return "fichier introuvable sur le téléphone"
+            var copied = 0L
+            input.use { src ->
+                (resolver.openOutputStream(target, "wt") ?: return "écriture refusée par Drive").use { out ->
+                    val buf = ByteArray(256 * 1024)
+                    var last = 0L
+                    while (true) {
+                        if (cancelled()) return "arrêté"
+                        val n = src.read(buf)
+                        if (n < 0) break
+                        out.write(buf, 0, n)
+                        copied += n
+                        if (copied - last >= 2_000_000L) { onBytes(copied); last = copied }
+                    }
+                }
+            }
+            onBytes(copied)
+            val targetSize = sizeOf(target)
+            if (targetSize > 0 && item.size > 0 && targetSize != item.size && targetSize != copied) "taille différente après copie ($targetSize au lieu de ${item.size})" else null
+        } catch (e: Exception) {
+            val m = e.message ?: e.javaClass.simpleName
+            if (m.contains("ENOSPC")) "téléphone plein (l'appli Drive garde une copie en attente d'envoi)" else m
+        }
+    }
+
     class AllResult(val sent: Int, val skipped: Int, val failed: List<String>, val bytes: Long)
 
     fun exportAll(items: List<Item>, onProgress: (Int, Int, String) -> Unit): AllResult {
