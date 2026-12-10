@@ -97,6 +97,9 @@ internal fun ExportDayScreen(exporter: Exporter, day: java.time.LocalDate, onClo
     var runBytesDone by remember { mutableStateOf(0L) }
     var runCurrent by remember { mutableStateOf(0L) }
     var runStartMs by remember { mutableStateOf(0L) }
+    // Pause automatique quand le téléphone manque de place : texte affiché, et durée des pauses (exclue du temps restant).
+    var runWait by remember { mutableStateOf<String?>(null) }
+    var runPausedMs by remember { mutableStateOf(0L) }
     var folderOk by remember { mutableStateOf(true) }
     val dayLabel = remember(day) { day.format(java.time.format.DateTimeFormatter.ofPattern("EEEE d MMMM", java.util.Locale.FRENCH)).replaceFirstChar { it.uppercase() } }
 
@@ -133,17 +136,44 @@ internal fun ExportDayScreen(exporter: Exporter, day: java.time.LocalDate, onClo
         todo.forEach { tiles[keyOf(it)] = Tile.Queued }
         runTotal = todo.size; runDone = 0
         runBytesTotal = todo.sumOf { it.size.coerceAtLeast(0L) }; runBytesDone = 0L; runCurrent = 0L
-        runStartMs = android.os.SystemClock.elapsedRealtime()
+        runStartMs = android.os.SystemClock.elapsedRealtime(); runPausedMs = 0L; runWait = null
+        // L'appli Drive garde une copie de chaque fichier tant qu'elle ne l'a pas envoyé : quand la place manque, on attend
+        // qu'elle libère de la place (jusqu'à 45 min) et on reprend tout seul, au lieu de s'arrêter.
+        suspend fun waitForRoom(need: Long): Boolean {
+            val t0 = android.os.SystemClock.elapsedRealtime()
+            try {
+                while (!stop) {
+                    val free = withContext(Dispatchers.IO) { exporter.phoneFreeBytes() }
+                    if (free >= need) return true
+                    val waited = android.os.SystemClock.elapsedRealtime() - t0
+                    if (waited > 45 * 60_000L) return false
+                    runWait = "En pause : l'appli Drive envoie ce qu'elle a en attente pour libérer de la place (${gigabytesOf(free)} libres, il faut ${gigabytesOf(need)}). Reprise automatique · ${durationOf(waited / 1000)} d'attente."
+                    kotlinx.coroutines.delay(10_000)
+                }
+                return false
+            } finally {
+                runWait = null
+                runPausedMs += android.os.SystemClock.elapsedRealtime() - t0
+            }
+        }
         scope.launch {
             for (item in todo) {
                 if (stop) break
                 val k = keyOf(item)
-                tiles[k] = Tile.Sending(0f)
-                runCurrent = 0L
-                val error = withContext(Dispatchers.IO) {
-                    exporter.sendOne(item, onBytes = { b -> runCurrent = b; tiles[k] = Tile.Sending(if (item.size > 0) (b.toFloat() / item.size).coerceIn(0f, 1f) else 1f) }, cancelled = { stop })
+                val need = item.size.coerceAtLeast(0L) + 300_000_000L
+                var error: String? = null
+                for (attempt in 0 until 3) {
+                    if (!waitForRoom(need)) { error = if (stop) null else "téléphone toujours plein après 45 min d'attente"; break }
+                    tiles[k] = Tile.Sending(0f)
+                    runCurrent = 0L
+                    error = withContext(Dispatchers.IO) {
+                        exporter.sendOne(item, onBytes = { b -> runCurrent = b; tiles[k] = Tile.Sending(if (item.size > 0) (b.toFloat() / item.size).coerceIn(0f, 1f) else 1f) }, cancelled = { stop })
+                    }
+                    if (error == null || !error.contains("plein")) break
                 }
-                runDone++; runBytesDone += item.size.coerceAtLeast(0L); runCurrent = 0L
+                runCurrent = 0L
+                if (stop && error == null && tiles[k] !is Tile.Sending) break
+                runDone++; runBytesDone += item.size.coerceAtLeast(0L)
                 if (error == null) { tiles[k] = Tile.Sent; selected.remove(k) }
                 else {
                     tiles[k] = Tile.Failed(error)
@@ -207,7 +237,8 @@ internal fun ExportDayScreen(exporter: Exporter, day: java.time.LocalDate, onClo
                                 }
                                 LinearProgressIndicator(progress = { frac }, modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)), color = CWait, trackColor = SurfColors.Card)
                                 // Temps restant d'après le débit moyen depuis le début de l'envoi (affiché après 10 s et 5 Mo).
-                                val elapsed = android.os.SystemClock.elapsedRealtime() - runStartMs
+                                runWait?.let { Text(it, color = CWait, fontSize = 11.sp) }
+                                val elapsed = android.os.SystemClock.elapsedRealtime() - runStartMs - runPausedMs
                                 val eta = if (elapsed > 10_000 && doneBytes > 5_000_000L) ((runBytesTotal - doneBytes).toDouble() * elapsed / doneBytes / 1000).toLong() else -1L
                                 val speed = if (elapsed > 10_000) doneBytes / 1e6 / (elapsed / 1000.0) else 0.0
                                 Text(
