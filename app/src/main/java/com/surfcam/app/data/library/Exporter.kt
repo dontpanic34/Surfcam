@@ -236,13 +236,21 @@ class Exporter(context: Context) {
             if (item.size > 0 && phoneFreeBytes() < item.size + 300_000_000L) return "téléphone presque plein : laisse l'appli Drive finir d'envoyer, puis reprends"
             val dirUri = DocumentsContract.buildDocumentUriUsingTree(tree, dirId)
             val mime = if (item.name.endsWith(".mp4")) "video/mp4" else if (item.name.endsWith(".jpg")) "image/jpeg" else if (item.name.endsWith(".m4a")) "audio/mp4" else "text/plain"
-            // Une copie incomplète d'un essai précédent n'est pas réécrite (Drive gère mal l'écrasement d'un fichier et garde
-            // l'ancienne taille) : elle est renommée « … incomplet » (rien n'est supprimé) et on crée un fichier neuf.
+            // Copie incomplète d'un essai précédent sur le Drive (plus petite que le fichier du téléphone) : on la supprime du
+            // Drive et on envoie un fichier neuf à la place (Drive gère mal l'écrasement : il gardait l'ancienne taille).
+            // Les « … - incomplet.mp4 » laissés par la version précédente sont supprimés de la même façon. Seules des copies
+            // sur le Drive sont supprimées, jamais le fichier du téléphone.
+            val siblings = children(tree, dirId)
+            val leftover = item.name.removeSuffix(".mp4") + " - incomplet.mp4"
+            if (item.name.endsWith(".mp4")) siblings[leftover]?.let { runCatching { DocumentsContract.deleteDocument(resolver, DocumentsContract.buildDocumentUriUsingTree(tree, it.first)) } }
             val target = if (old != null && (item.alwaysResend || old.second <= 0L)) DocumentsContract.buildDocumentUriUsingTree(tree, old.first)
             else {
-                if (old != null) try {
-                    DocumentsContract.renameDocument(resolver, DocumentsContract.buildDocumentUriUsingTree(tree, old.first), item.name.removeSuffix(".mp4") + " - incomplet.mp4")
-                } catch (_: Exception) { }
+                if (old != null) {
+                    val oldUri = DocumentsContract.buildDocumentUriUsingTree(tree, old.first)
+                    val deleted = try { DocumentsContract.deleteDocument(resolver, oldUri) } catch (_: Exception) { false }
+                    // Suppression refusée par Drive : on la met de côté sous un autre nom pour ne pas la confondre.
+                    if (!deleted) try { DocumentsContract.renameDocument(resolver, oldUri, leftover) } catch (_: Exception) { }
+                }
                 DocumentsContract.createDocument(resolver, dirUri, mime, item.name) ?: return "création du fichier refusée par Drive"
             }
             val input = item.open() ?: return "fichier introuvable sur le téléphone"
