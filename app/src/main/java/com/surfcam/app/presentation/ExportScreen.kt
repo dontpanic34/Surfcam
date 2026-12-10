@@ -203,8 +203,8 @@ internal fun ExportDayScreen(exporter: Exporter, day: java.time.LocalDate, onClo
                             Text("Export · $dayLabel", color = SurfColors.Foam, fontSize = 17.sp, fontWeight = FontWeight.Bold)
                             Text(
                                 if (items == null) "Vérification du dossier d'export…"
-                                else "$sent / ${list.size} envoyés" + (if (failed > 0) " · $failed échec(s)" else "") +
-                                    (if (missing.isNotEmpty()) " · ${gigabytesOf(missing.sumOf { it.size.coerceAtLeast(0L) })} à envoyer" else " · tout est sur le Drive ✓"),
+                                else "Journée : $sent / ${list.size} sur le Drive" + (if (failed > 0) " · $failed échec(s)" else "") +
+                                    (if (missing.isNotEmpty()) " · il manque ${missing.size} (${gigabytesOf(missing.sumOf { it.size.coerceAtLeast(0L) })})" else " · tout est sur le Drive ✓"),
                                 color = if (failed > 0) CFail else if (missing.isEmpty() && items != null) CSent else SurfColors.Muted, fontSize = 12.sp,
                             )
                         }
@@ -232,7 +232,7 @@ internal fun ExportDayScreen(exporter: Exporter, day: java.time.LocalDate, onClo
                             val frac = if (runBytesTotal > 0) doneBytes.toFloat() / runBytesTotal else if (runTotal > 0) runDone.toFloat() / runTotal else 0f
                             Column(Modifier.weight(1f).padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text("$runDone / $runTotal fichiers", color = SurfColors.Foam, fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                                    Text("Cet envoi : $runDone / $runTotal", color = SurfColors.Foam, fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                                     Text("${runTotal - runDone} restant(s) · ${gigabytesOf(runBytesTotal - doneBytes)}", color = SurfColors.Muted, fontSize = 12.sp)
                                 }
                                 LinearProgressIndicator(progress = { frac }, modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)), color = CWait, trackColor = SurfColors.Card)
