@@ -342,7 +342,7 @@ private fun ExportTile(item: Exporter.Item, t: Tile, isSelected: Boolean, day: j
             when (t) {
                 is Tile.Sending -> LinearProgressIndicator(progress = { t.fraction }, modifier = Modifier.fillMaxWidth().height(4.dp).padding(top = 2.dp), color = CWait)
                 is Tile.Failed -> Text(t.why, color = CFail, fontSize = 9.sp, maxLines = 1)
-                Tile.Partial -> Text("envoi incomplet", color = CWait, fontSize = 9.sp)
+                Tile.Partial -> Text("incomplet sur le Drive : sera remplacé", color = CWait, fontSize = 9.sp)
                 else -> {}
             }
         }
