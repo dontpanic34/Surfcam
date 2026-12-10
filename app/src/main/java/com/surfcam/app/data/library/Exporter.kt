@@ -190,6 +190,32 @@ class Exporter(context: Context) {
         const val GROUP_REPORTS = "Rapports, journaux, vignettes, notes"
     }
 
+    enum class Status { SENT, PARTIAL, MISSING }
+
+    /**
+     * Ce qui est déjà dans le dossier d'export, fichier par fichier, sans rien créer ni envoyer : envoyé (même nom et même
+     * taille), incomplet (présent mais plus petit, envoi interrompu) ou manquant. Clé : « dossier/nom ». Null si le dossier
+     * d'export n'est pas choisi ou illisible.
+     */
+    fun check(items: List<Item>): Map<String, Status>? {
+        val tree = folder() ?: return null
+        val rootId = try { DocumentsContract.getTreeDocumentId(tree) } catch (_: Exception) { return null }
+        val folders = children(tree, rootId)
+        val out = HashMap<String, Status>()
+        for ((name, group) in items.groupBy { it.folder }) {
+            val here = folders[name]?.let { children(tree, it.first) } ?: emptyMap()
+            for (item in group) {
+                val there = here[item.name]?.second
+                out["${item.folder}/${item.name}"] = when {
+                    there == null -> Status.MISSING
+                    item.alwaysResend || item.size <= 0 || there >= item.size -> Status.SENT
+                    else -> Status.PARTIAL
+                }
+            }
+        }
+        return out
+    }
+
     class AllResult(val sent: Int, val skipped: Int, val failed: List<String>, val bytes: Long)
 
     fun exportAll(items: List<Item>, onProgress: (Int, Int, String) -> Unit): AllResult {
