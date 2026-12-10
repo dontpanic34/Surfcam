@@ -609,7 +609,11 @@ class RecordingEngine(private val context: Context) {
         // Zoom dynamique si le zoom choisi à l'aperçu est sous ×5 : caméra logique (zoom continu, le téléphone passe lui-même
         // sur le téléobjectif à ×5, sinon on l'ouvre de force). Plancher ×2 : plus large, les surfeurs sont trop petits pour la détection.
         val watch = desiredZoom.coerceIn(MIN_WATCH_ZOOM, TELE_ZOOM)
-        val wantsWide = watch < TELE_ZOOM - 0.05f
+        // Session du 09/12/2026 : à ×3,6 en double caméra, l'objectif principal n'a vu personne (0 vague) alors que le ×5 seul
+        // voyait des surfeurs sur 41 % des images. Désormais on filme et on détecte TOUJOURS sur le téléobjectif ×5, quel que soit
+        // le zoom de l'aperçu (double caméra et zoom dynamique désactivés, code conservé derrière WIDE_WATCH).
+        val wantsWide = WIDE_WATCH && watch < TELE_ZOOM - 0.05f
+        if (!WIDE_WATCH && watch < TELE_ZOOM - 0.05f) SessionLog.ev("objectif", "aperçu à ×%.1f : la session filme et détecte quand même au téléobjectif ×5 (double caméra désactivée)".format(watch))
         // Base de l'appli : DOUBLE CAMÉRA. Le plan large (objectif principal, recadré au zoom choisi à l'aperçu) détecte ; le
         // téléobjectif ×5 filme en continu et le gimbal le pointe sur le surfeur repéré. Aucun changement d'objectif dans le film.
         var probe: CameraProbe = source.probe(maxFps, Lens.TELE, hd = true, hdr = options.hdr, p720 = options.p720)
@@ -1555,6 +1559,8 @@ class RecordingEngine(private val context: Context) {
         const val OPTICAL_ZOOM = 5.0
         const val MIN_WATCH_ZOOM = 2f
         const val TELE_ZOOM = 5f
+        /** Surveillance au plan large (double caméra ou zoom dynamique). Désactivée le 10/12/2026 : on reste au ×5. */
+        const val WIDE_WATCH = false
         const val ZOOM_SETTLE_MS = 700L
 
         /** Débit du témoin large : il sert à compter les vagues, pas à être beau (≈ 3,6 Go par heure). */
