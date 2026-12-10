@@ -236,8 +236,15 @@ class Exporter(context: Context) {
             if (item.size > 0 && phoneFreeBytes() < item.size + 300_000_000L) return "téléphone presque plein : laisse l'appli Drive finir d'envoyer, puis reprends"
             val dirUri = DocumentsContract.buildDocumentUriUsingTree(tree, dirId)
             val mime = if (item.name.endsWith(".mp4")) "video/mp4" else if (item.name.endsWith(".jpg")) "image/jpeg" else if (item.name.endsWith(".m4a")) "audio/mp4" else "text/plain"
-            val target = old?.let { DocumentsContract.buildDocumentUriUsingTree(tree, it.first) }
-                ?: DocumentsContract.createDocument(resolver, dirUri, mime, item.name) ?: return "création du fichier refusée par Drive"
+            // Une copie incomplète d'un essai précédent n'est pas réécrite (Drive gère mal l'écrasement d'un fichier et garde
+            // l'ancienne taille) : elle est renommée « … incomplet » (rien n'est supprimé) et on crée un fichier neuf.
+            val target = if (old != null && (item.alwaysResend || old.second <= 0L)) DocumentsContract.buildDocumentUriUsingTree(tree, old.first)
+            else {
+                if (old != null) try {
+                    DocumentsContract.renameDocument(resolver, DocumentsContract.buildDocumentUriUsingTree(tree, old.first), item.name.removeSuffix(".mp4") + " - incomplet.mp4")
+                } catch (_: Exception) { }
+                DocumentsContract.createDocument(resolver, dirUri, mime, item.name) ?: return "création du fichier refusée par Drive"
+            }
             val input = item.open() ?: return "fichier introuvable sur le téléphone"
             var copied = 0L
             input.use { src ->
@@ -255,8 +262,8 @@ class Exporter(context: Context) {
                 }
             }
             onBytes(copied)
-            val targetSize = sizeOf(target)
-            if (targetSize > 0 && item.size > 0 && targetSize != item.size && targetSize != copied) "taille différente après copie ($targetSize au lieu de ${item.size})" else null
+            // On juge sur ce qui a été réellement copié : la taille affichée par Drive peut rester l'ancienne quelques minutes.
+            if (item.size > 0 && copied != item.size) "copie incomplète (${copied / 1_000_000} Mo sur ${item.size / 1_000_000} Mo) : touche pour réessayer" else null
         } catch (e: Exception) {
             val m = e.message ?: e.javaClass.simpleName
             if (m.contains("ENOSPC")) "téléphone plein (l'appli Drive garde une copie en attente d'envoi)" else m
@@ -306,7 +313,14 @@ class Exporter(context: Context) {
         try {
             resolver.query(DocumentsContract.buildChildDocumentsUriUsingTree(tree, dirDocId),
                 arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME, DocumentsContract.Document.COLUMN_SIZE),
-                null, null, null)?.use { c -> while (c.moveToNext()) out[c.getString(1) ?: continue] = c.getString(0) to (if (c.isNull(2)) 0L else c.getLong(2)) }
+                null, null, null)?.use { c ->
+                    while (c.moveToNext()) {
+                        val name = c.getString(1) ?: continue
+                        val e = c.getString(0) to (if (c.isNull(2)) 0L else c.getLong(2))
+                        // Deux fichiers du même nom (copie incomplète + copie complète) : on retient le plus gros.
+                        if ((out[name]?.second ?: -1L) < e.second) out[name] = e
+                    }
+                }
         } catch (_: Exception) { }
         return out
     }
