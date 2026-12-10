@@ -520,6 +520,21 @@ private fun ExportDayDialog(exporter: com.surfcam.app.data.library.Exporter, onC
         message = if (r.resultCode == android.app.Activity.RESULT_OK) "Suppression confirmée." else "Suppression des vidéos restantes annulée."
         scope.launch { days = withContext(Dispatchers.IO) { try { exporter.days() } catch (_: Exception) { emptyList() } } }
     }
+    // Récapitulatif d'un jour : chaque fichier, et s'il est vraiment dans le dossier d'export (même nom, même taille).
+    var recapDay by remember { mutableStateOf<java.time.LocalDate?>(null) }
+    var recapItems by remember { mutableStateOf<List<com.surfcam.app.data.library.Exporter.Item>>(emptyList()) }
+    var recapStatus by remember { mutableStateOf<Map<String, com.surfcam.app.data.library.Exporter.Status>?>(null) }
+    var checking by remember { mutableStateOf(false) }
+    fun recheck(day: java.time.LocalDate) {
+        checking = true
+        scope.launch {
+            val items = withContext(Dispatchers.IO) { try { exporter.everything(day) } catch (_: Exception) { emptyList() } }
+            recapItems = items
+            recapStatus = withContext(Dispatchers.IO) { try { exporter.check(items) } catch (_: Exception) { null } }
+            checking = false
+        }
+    }
+    fun openRecap(day: java.time.LocalDate) { recapDay = day; recapStatus = null; message = null; recheck(day) }
     fun openDelete(day: java.time.LocalDate) {
         deleteDay = day
         confirmDelete = false
@@ -552,14 +567,14 @@ private fun ExportDayDialog(exporter: com.surfcam.app.data.library.Exporter, onC
             working = false
         }
     }
-    fun run(day: java.time.LocalDate) {
+    fun run(day: java.time.LocalDate, only: List<com.surfcam.app.data.library.Exporter.Item>? = null) {
         if (working) return
         working = true
         message = null
         scope.launch {
             message = withContext(Dispatchers.IO) {
                 try {
-                    val items = exporter.everything(day)
+                    val items = only ?: exporter.everything(day)
                     if (items.isEmpty()) "Rien à exporter pour ce jour."
                     else {
                         val r = exporter.exportAll(items) { i, n, name -> progress = "${i + 1} sur $n · $name" }
@@ -578,6 +593,7 @@ private fun ExportDayDialog(exporter: com.surfcam.app.data.library.Exporter, onC
             }
             working = false
             progress = ""
+            if (recapDay == day) recheck(day)
         }
     }
     androidx.compose.material3.AlertDialog(
@@ -587,11 +603,54 @@ private fun ExportDayDialog(exporter: com.surfcam.app.data.library.Exporter, onC
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Dossier d'export : ${folder ?: "pas encore choisi"}", fontSize = 13.sp)
                 OutlinedButton(onClick = { pick.launch(null) }, enabled = !working) { Text(if (folder == null) "Choisir le dossier" else "Changer de dossier") }
-                Text("Touche un jour pour le copier en entier dans le dossier. « Supprimer » efface des fichiers de ce jour du téléphone, jamais du Drive.", fontSize = 12.sp, color = SurfColors.Muted)
+                Text("Touche un jour : tu vois chaque fichier et s'il est déjà dans le dossier d'export, puis tu envoies ce qui manque. « Supprimer » efface des fichiers de ce jour du téléphone, jamais du Drive.", fontSize = 12.sp, color = SurfColors.Muted)
                 val list = days
                 when {
                     list == null -> Text("Recherche des journées…", fontSize = 12.sp, color = SurfColors.Muted)
                     list.isEmpty() -> Text("Rien n'a encore été enregistré.", fontSize = 12.sp, color = SurfColors.Muted)
+                    recapDay != null && deleteDay == null -> {
+                        val day = recapDay!!
+                        Text(day.format(dayFormat).replaceFirstChar { it.uppercase() }, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = SurfColors.Foam)
+                        val st = recapStatus
+                        when {
+                            checking && st == null -> Text("Vérification du dossier d'export…", fontSize = 12.sp, color = SurfColors.Muted)
+                            st == null -> Text("Impossible de lire le dossier d'export : choisis-le de nouveau.", fontSize = 12.sp, color = SurfColors.Warn)
+                            else -> {
+                                fun stOf(i: com.surfcam.app.data.library.Exporter.Item) = st["${i.folder}/${i.name}"] ?: com.surfcam.app.data.library.Exporter.Status.MISSING
+                                val missing = recapItems.filter { stOf(it) != com.surfcam.app.data.library.Exporter.Status.SENT }
+                                val okCount = recapItems.size - missing.size
+                                Text(
+                                    if (missing.isEmpty()) "✓ Tout est dans le dossier d'export (${recapItems.size} fichiers, vérifiés : même nom et même taille)."
+                                    else "$okCount sur ${recapItems.size} fichiers déjà envoyés · ${missing.size} à envoyer (${gigabytes(missing.sumOf { it.size.coerceAtLeast(0L) })})",
+                                    fontSize = 13.sp, color = if (missing.isEmpty()) SurfColors.Ok else SurfColors.Warn, fontWeight = FontWeight.SemiBold,
+                                )
+                                if (missing.isNotEmpty()) Button(onClick = { run(day, missing) }, enabled = !working && folder != null, modifier = Modifier.fillMaxWidth()) {
+                                    Text("Envoyer les ${missing.size} manquants", fontSize = 13.sp)
+                                }
+                                for ((name, group) in recapItems.groupBy { it.folder }) {
+                                    val sent = group.count { stOf(it) == com.surfcam.app.data.library.Exporter.Status.SENT }
+                                    Text("$name · $sent / ${group.size}", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = if (sent == group.size) SurfColors.Ok else SurfColors.Foam, modifier = Modifier.padding(top = 6.dp))
+                                    for (i in group) {
+                                        val s1 = stOf(i)
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            Text(
+                                                when (s1) { com.surfcam.app.data.library.Exporter.Status.SENT -> "✓"; com.surfcam.app.data.library.Exporter.Status.PARTIAL -> "⚠"; else -> "✗" },
+                                                color = when (s1) { com.surfcam.app.data.library.Exporter.Status.SENT -> SurfColors.Ok; com.surfcam.app.data.library.Exporter.Status.PARTIAL -> SurfColors.Warn; else -> SurfColors.Alert },
+                                                fontSize = 14.sp, fontWeight = FontWeight.Bold,
+                                            )
+                                            Text(i.name.removePrefix("${day} ").removeSuffix(".mp4"), fontSize = 12.sp, color = SurfColors.Foam, modifier = Modifier.weight(1f), maxLines = 1)
+                                            Text(gigabytes(i.size.coerceAtLeast(0L)), fontSize = 11.sp, color = SurfColors.Muted)
+                                        }
+                                    }
+                                }
+                                Text("✓ envoyé et vérifié · ⚠ envoi incomplet · ✗ pas encore envoyé", fontSize = 11.sp, color = SurfColors.Muted)
+                            }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(onClick = { recheck(day) }, enabled = !working && !checking, modifier = Modifier.weight(1f)) { Text("Revérifier", fontSize = 12.sp) }
+                            OutlinedButton(onClick = { recapDay = null }, enabled = !working, modifier = Modifier.weight(1f)) { Text("Retour", fontSize = 12.sp) }
+                        }
+                    }
                     deleteDay != null -> {
                         val day = deleteDay!!
                         Text("Supprimer du téléphone : ${day.format(dayFormat)}", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = SurfColors.Foam)
@@ -622,7 +681,7 @@ private fun ExportDayDialog(exporter: com.surfcam.app.data.library.Exporter, onC
                     }
                     else -> for (d in list) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            OutlinedButton(onClick = { run(d.day) }, enabled = !working && folder != null, modifier = Modifier.weight(1f)) {
+                            OutlinedButton(onClick = { openRecap(d.day) }, enabled = !working && folder != null, modifier = Modifier.weight(1f)) {
                                 Column(Modifier.fillMaxWidth()) {
                                     Text(d.day.format(dayFormat).replaceFirstChar { it.uppercase() }, fontSize = 14.sp)
                                     Text(
