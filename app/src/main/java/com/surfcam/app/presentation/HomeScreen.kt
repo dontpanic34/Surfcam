@@ -549,6 +549,14 @@ internal fun ExportDayDialog(exporter: com.surfcam.app.data.library.Exporter, on
         }
     }
     fun openRecap(day: java.time.LocalDate) { recapDay = day; recapStatus = null; message = null; recheck(day) }
+    // Le vrai outil d'export (miniatures, états vérifiés, avancement) s'ouvre en plein écran.
+    var screenDay by remember { mutableStateOf<java.time.LocalDate?>(null) }
+    screenDay?.let { d ->
+        ExportDayScreen(exporter, d) {
+            screenDay = null
+            scope.launch { days = withContext(Dispatchers.IO) { try { exporter.days() } catch (_: Exception) { emptyList() } } }
+        }
+    }
     fun openDelete(day: java.time.LocalDate) {
         deleteDay = day
         confirmDelete = false
@@ -695,7 +703,7 @@ internal fun ExportDayDialog(exporter: com.surfcam.app.data.library.Exporter, on
                     }
                     else -> for (d in list) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            OutlinedButton(onClick = { openRecap(d.day) }, enabled = !working && folder != null, modifier = Modifier.weight(1f)) {
+                            OutlinedButton(onClick = { screenDay = d.day }, enabled = !working && folder != null, modifier = Modifier.weight(1f)) {
                                 Column(Modifier.fillMaxWidth()) {
                                     Text(d.day.format(dayFormat).replaceFirstChar { it.uppercase() }, fontSize = 14.sp)
                                     Text(
