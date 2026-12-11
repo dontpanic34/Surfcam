@@ -68,6 +68,8 @@ import com.surfcam.app.service.OfflineAnalysis
 @Composable
 fun SessionsTab(ctx: S3Context, mediaAllowed: Boolean, onAskMedia: () -> Unit, onOpenLibrary: () -> Unit) {
     var filter by remember { mutableIntStateOf(0) }
+    var showCloud by remember { mutableStateOf(false) }
+    if (showCloud) CloudVideosScreen { showCloud = false }
     val shown = when (filter) {
         1 -> ctx.sessions.filter { it.unnamed > 0 }
         2 -> ctx.sessions.filter { it.waves.isNotEmpty() && it.unnamed == 0 }
@@ -95,6 +97,15 @@ fun SessionsTab(ctx: S3Context, mediaAllowed: Boolean, onAskMedia: () -> Unit, o
             ) {
                 Text("Voir aussi les sessions filmées avec SurfCam V2", color = SurfColors.Foam, fontSize = 14.sp, modifier = Modifier.weight(1f))
                 S3Button("Autoriser", primary = true, onClick = onAskMedia)
+            }
+        }
+        item(key = "cloud") {
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(SurfColors.Deep).clickable { showCloud = true }.padding(14.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text("☁  Vidéos dans le cloud (Google Photos)", color = SurfColors.Foam, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                Text("›", color = SurfColors.Muted, fontSize = 18.sp)
             }
         }
         if (ctx.sessions.isNotEmpty()) item(key = "filtres") {
