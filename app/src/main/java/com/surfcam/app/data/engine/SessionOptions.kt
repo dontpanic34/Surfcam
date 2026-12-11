@@ -54,13 +54,16 @@ data class SessionOptions(
     val uhd: Boolean = false,
 ) {
     /** Débit vidéo visé (Mb/s), comme dans Camera2Source. */
-    private val megabits: Int get() = when { p720 -> 24; uhd -> 80; else -> 70 }
+    private val megabits: Int get() = when { p720 -> 16; uhd -> 80; else -> 70 }
 
     /** Place approximative prise par une heure de session complète, en Go. */
     fun gigabytesPerHour(): Int = Math.round(megabits * 3600f / 8f / 1000f)
 
-    /** Cadence demandée : 30 i/s en 4K, 60 i/s en 720p et 1080p. */
-    val targetFps: Int get() = if (uhd && !p720) 30 else 60
+    /**
+     * Cadence demandée : 60 i/s seulement en 1080p. Le 720p à 60 i/s fait échouer la caméra du Pixel 10 Pro (téléobjectif,
+     * vu le 2026-12-11) : 720p et 4K restent à 30 i/s.
+     */
+    val targetFps: Int get() = if (!p720 && !uhd) 60 else 30
 
     val qualityLabel: String get() = if (p720) "720p" else if (uhd) "4K" else "1080p"
 
