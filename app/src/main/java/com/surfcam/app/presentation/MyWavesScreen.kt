@@ -209,7 +209,7 @@ private fun WaveCell(video: LibraryVideo, store: MyWaves, surfer: String?, resem
     val image by produceState<android.graphics.Bitmap?>(null, video.name) {
         value = withContext(Dispatchers.IO) {
             store.silhouette(video.name) ?: try {
-                context.contentResolver.loadThumbnail(video.uri, android.util.Size(320, 320), null)
+                com.surfcam.app.data.library.VideoLibrary(context).thumbnail(video, 320, 320)
             } catch (_: Exception) {
                 null
             }

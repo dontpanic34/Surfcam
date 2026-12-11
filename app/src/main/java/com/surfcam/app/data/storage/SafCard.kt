@@ -87,6 +87,14 @@ object SafCard {
         return dir
     }
 
+    /** Dossier [relativePath] s'il existe déjà (sans rien créer) ; null sinon ou si la carte est absente. */
+    fun existingFolder(c: Context, relativePath: String): Uri? {
+        if (!hasPermission(c)) return null
+        var dir = rootDoc(c) ?: return null
+        for (part in relativePath.split('/').filter { it.isNotBlank() }) dir = child(c, dir, part) ?: return null
+        return dir
+    }
+
     /** Écrit 2 Mo dans un fichier d'essai puis l'efface ; null si tout va bien, sinon le message d'erreur. */
     fun testWrite(c: Context): String? {
         if (!hasPermission(c)) return "Dossier de la carte pas encore choisi (Réglages → Choisir la carte USB)."

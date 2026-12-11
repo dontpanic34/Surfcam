@@ -7,7 +7,10 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Bundle
+import android.media.MediaMetadataRetriever
+import android.provider.DocumentsContract
 import android.provider.MediaStore
+import com.surfcam.app.data.storage.SafCard
 import android.util.Size
 import com.surfcam.app.data.storage.StorageTarget
 import com.surfcam.app.domain.naming.VideoNaming
@@ -35,6 +38,10 @@ data class LibraryVideo(
 
 /** Liste les vidéos du dossier Movies/SurfCam sur tous les supports, y compris celles qui ne sont pas encore terminées. */
 class VideoLibrary(context: Context) {
+
+    private companion object {
+        val durations = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    }
 
     private val appContext = context.applicationContext
     private val resolver = appContext.contentResolver
@@ -64,6 +71,7 @@ class VideoLibrary(context: Context) {
         }
         val result = ArrayList<LibraryVideo>()
         for (volume in storage.available()) {
+            if (volume.name == SafCard.VOLUME) { result += listSaf(volume.label); continue }
             val collection = StorageTarget.videoUri(volume.name)
             try {
                 resolver.query(collection, projection, args, null)?.use { c ->
@@ -96,13 +104,15 @@ class VideoLibrary(context: Context) {
     }
 
     fun delete(video: LibraryVideo): Boolean = try {
-        resolver.delete(video.uri, null, null) > 0
+        if (video.volume == SafCard.VOLUME) DocumentsContract.deleteDocument(resolver, video.uri)
+        else resolver.delete(video.uri, null, null) > 0
     } catch (_: Exception) {
         false
     }
 
     fun thumbnail(video: LibraryVideo, width: Int, height: Int): Bitmap? = try {
-        resolver.loadThumbnail(video.uri, Size(width, height), null)
+        if (video.volume == SafCard.VOLUME) frameOf(video.uri, width, height)
+        else resolver.loadThumbnail(video.uri, Size(width, height), null)
     } catch (_: Exception) {
         null
     }
@@ -169,6 +179,7 @@ class VideoLibrary(context: Context) {
         var number = 1
         while (VideoNaming.clipName(start, number) in taken) number++
         val name = VideoNaming.clipName(start, number)
+        if (video.volume == SafCard.VOLUME) return if (moveSaf(video, "Movies/SurfCam", "$name.mp4")) name else null
         return try {
             val values = ContentValues().apply {
                 put(MediaStore.Video.Media.DISPLAY_NAME, "$name.mp4")
@@ -187,6 +198,7 @@ class VideoLibrary(context: Context) {
         var number = 1
         while (VideoNaming.rejectName(start, number) in taken) number++
         val name = VideoNaming.rejectName(start, number)
+        if (video.volume == SafCard.VOLUME) return if (moveSaf(video, "Movies/SurfCam/Rejets", "$name.mp4")) name else null
         return try {
             val values = ContentValues().apply {
                 put(MediaStore.Video.Media.DISPLAY_NAME, "$name.mp4")
@@ -196,6 +208,78 @@ class VideoLibrary(context: Context) {
         } catch (_: Exception) {
             null
         }
+    }
+
+    // ---- Carte USB (SAF) : invisible pour MediaStore, on lit directement ses dossiers Movies/SurfCam et Movies/SurfCam/Rejets.
+
+    private fun listSaf(label: String): List<LibraryVideo> {
+        val tree = SafCard.treeUri(appContext) ?: return emptyList()
+        val out = ArrayList<LibraryVideo>()
+        for (path in listOf("Movies/SurfCam", "Movies/SurfCam/Rejets")) {
+            val dir = SafCard.existingFolder(appContext, path) ?: continue
+            val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, DocumentsContract.getDocumentId(dir))
+            val cols = arrayOf(
+                DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                DocumentsContract.Document.COLUMN_LAST_MODIFIED, DocumentsContract.Document.COLUMN_SIZE, DocumentsContract.Document.COLUMN_MIME_TYPE,
+            )
+            try {
+                resolver.query(children, cols, null, null, null)?.use { c ->
+                    while (c.moveToNext()) {
+                        val name = c.getString(1) ?: continue
+                        // Seulement les vidéos terminées (un « .part » est une copie en cours, effacée si elle échoue).
+                        if (!name.endsWith(".mp4") || c.getString(4) == DocumentsContract.Document.MIME_TYPE_DIR) continue
+                        val docId = c.getString(0)
+                        val uri = DocumentsContract.buildDocumentUriUsingTree(tree, docId)
+                        val size = c.getLong(3)
+                        out += LibraryVideo(
+                            id = docId.hashCode().toLong(),
+                            volume = SafCard.VOLUME,
+                            volumeLabel = label,
+                            uri = uri,
+                            name = name,
+                            modifiedMs = c.getLong(2),
+                            durationMs = durationOf(uri, size),
+                            sizeBytes = size,
+                            pending = false,
+                        )
+                    }
+                }
+            } catch (_: Exception) {
+                // Carte retirée pendant la lecture : elle réapparaîtra au prochain passage.
+            }
+        }
+        return out
+    }
+
+    /** Durée lue dans le fichier (MediaStore ne la fournit pas ici), gardée en mémoire tant que le fichier ne change pas. */
+    private fun durationOf(uri: Uri, size: Long): Long {
+        val key = "$uri|$size"
+        durations[key]?.let { return it }
+        val ms = try {
+            MediaMetadataRetriever().run {
+                try { setDataSource(appContext, uri); extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L } finally { release() }
+            }
+        } catch (_: Exception) { 0L }
+        durations[key] = ms
+        return ms
+    }
+
+    private fun frameOf(uri: Uri, width: Int, height: Int): Bitmap? = MediaMetadataRetriever().run {
+        try {
+            setDataSource(appContext, uri)
+            getScaledFrameAtTime(1_000_000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, width, height)
+        } catch (_: Exception) { null } finally { release() }
+    }
+
+    /** Déplace un fichier de la carte vers [path] sous le nom [newName] ; rien n'est supprimé. */
+    private fun moveSaf(video: LibraryVideo, path: String, newName: String): Boolean = try {
+        val target = SafCard.folder(appContext, path)!!
+        val parent = SafCard.existingFolder(appContext, if (VideoNaming.isReject(video.name)) "Movies/SurfCam/Rejets" else "Movies/SurfCam")
+        val moved = if (parent != null && DocumentsContract.getDocumentId(parent) != DocumentsContract.getDocumentId(target))
+            DocumentsContract.moveDocument(resolver, video.uri, parent, target)!! else video.uri
+        DocumentsContract.renameDocument(resolver, moved, newName) != null || video.name == newName
+    } catch (_: Exception) {
+        false
     }
 
     /** Les clips rejetés sont conservés automatiquement ; aucune purge n'est faite sans demande de l'utilisateur. */
