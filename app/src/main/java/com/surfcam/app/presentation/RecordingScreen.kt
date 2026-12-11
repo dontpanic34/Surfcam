@@ -190,7 +190,14 @@ fun RecordingScreen(
                     modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).padding(8.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Viewfinder(engine, state, hasCamera, Modifier.weight(1f).fillMaxHeight(), onBack = onOpenHome)
+                    Box(Modifier.weight(1f).fillMaxHeight()) {
+                        Viewfinder(engine, state, hasCamera, Modifier.fillMaxSize(), onBack = onOpenHome)
+                        // Pastille de qualité : un toucher passe 4K → HD → FHD → 4K. Figée pendant une session (la caméra est
+                        // réglée au démarrage).
+                        QualityBadge(options, running, Modifier.align(androidx.compose.ui.Alignment.BottomEnd).padding(10.dp)) {
+                            onOptionsChange(options.nextQuality())
+                        }
+                    }
                     SideControls(
                         state, running, options, onOptionsChange, engine,
                         onOpenLibrary, onOpenHome, { showInfo = true }, startGuarded, onStopSession,
@@ -204,6 +211,27 @@ fun RecordingScreen(
         }
     }
 }
+
+@Composable
+private fun QualityBadge(options: SessionOptions, running: Boolean, modifier: Modifier, onTap: () -> Unit) {
+    Surface(
+        modifier = modifier.badgeClickable(!running, onTap),
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(50),
+        color = androidx.compose.ui.graphics.Color.Black.copy(alpha = if (running) 0.35f else 0.6f),
+        border = androidx.compose.foundation.BorderStroke(1.5.dp, if (running) SurfColors.Muted else SurfColors.Foam),
+    ) {
+        Text(
+            "${options.qualityBadge} · ${options.targetFps}",
+            color = if (running) SurfColors.Muted else SurfColors.Foam,
+            fontSize = 15.sp,
+            fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+        )
+    }
+}
+
+private fun Modifier.badgeClickable(enabled: Boolean, onClick: () -> Unit): Modifier =
+    this.then(Modifier.clip(androidx.compose.foundation.shape.RoundedCornerShape(50)).clickable(enabled = enabled, onClick = onClick))
 
 // ---------------------------------------------------------------------------------------------
 // Viseur : l'image de la caméra, avec l'état de la session en pastilles par-dessus.
@@ -1152,7 +1180,7 @@ private fun Choice(items: List<String>, selected: Int, enabled: Boolean, onSelec
 @Composable
 internal fun QualitySection(options: SessionOptions, running: Boolean, onOptionsChange: (SessionOptions) -> Unit) {
     Section("Vidéo") {
-        Text("1080p · 30 images/s · téléobjectif ×5 optique", color = SurfColors.Foam, fontSize = 13.sp)
+        Text("${options.qualityLabel} · ${options.targetFps} images/s · téléobjectif ×5 optique", color = SurfColors.Foam, fontSize = 13.sp)
         Text(
             "Aucun zoom numérique : tout est filmé au téléobjectif. Session complète ≈ ${options.gigabytesPerHour()} Go/h.",
             color = SurfColors.Muted, fontSize = 11.sp, lineHeight = 14.sp,

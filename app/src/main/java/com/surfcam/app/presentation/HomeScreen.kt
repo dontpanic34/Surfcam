@@ -170,7 +170,7 @@ fun HomeScreen(
         }
     }
 
-    val qualityName = "${options.qualityLabel} 30 i/s · ×5 optique"
+    val qualityName = "${options.qualityLabel} ${options.targetFps} i/s · ×5 optique"
     val gimbalName = if (gimbalState.connected) "gimbal connecté" else if (GimbalHub.hasSavedGimbal(context)) "gimbal éteint" else "sans gimbal"
 
     SurfCamTheme {

@@ -279,7 +279,7 @@ class Camera2Source(context: Context) {
             size.width >= 3840 && fps >= 60 -> 100_000_000
             size.width >= 3840 -> 80_000_000
             // 720p (option « place » : environ trois fois moins de Go par heure).
-            size.width <= 1280 -> 16_000_000
+            size.width <= 1280 -> if (fps >= 60) 24_000_000 else 16_000_000
             // 1080p : débit relevé (l'écume et l'eau en mouvement sont très coûteuses à coder ; 32 Mb/s donnait des blocs).
             fps >= 60 -> 70_000_000
             else -> 50_000_000

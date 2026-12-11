@@ -50,11 +50,29 @@ data class SessionOptions(
      * détection. La détection ne change pas : elle travaille sur son propre flux d'analyse, de même taille dans les deux cas.
      */
     val p720: Boolean = false,
+    /** Filmer en 4K (2160p, 30 i/s). Sans effet si [p720]. 720p et 1080p filment en 60 i/s quand le téléphone le permet. */
+    val uhd: Boolean = false,
 ) {
-    /** Place approximative prise par une heure de session complète, en Go. */
-    fun gigabytesPerHour(): Int = Math.round((if (p720) 16 else 50) * 3600f / 8f / 1000f)
+    /** Débit vidéo visé (Mb/s), comme dans Camera2Source. */
+    private val megabits: Int get() = when { p720 -> 24; uhd -> 80; else -> 70 }
 
-    val qualityLabel: String get() = if (p720) "720p" else "1080p"
+    /** Place approximative prise par une heure de session complète, en Go. */
+    fun gigabytesPerHour(): Int = Math.round(megabits * 3600f / 8f / 1000f)
+
+    /** Cadence demandée : 30 i/s en 4K, 60 i/s en 720p et 1080p. */
+    val targetFps: Int get() = if (uhd && !p720) 30 else 60
+
+    val qualityLabel: String get() = if (p720) "720p" else if (uhd) "4K" else "1080p"
+
+    /** Nom court de la pastille : HD (720p), FHD (1080p), 4K. */
+    val qualityBadge: String get() = if (p720) "HD" else if (uhd) "4K" else "FHD"
+
+    /** Qualité suivante au toucher de la pastille : 4K → HD → FHD → 4K. */
+    fun nextQuality(): SessionOptions = when {
+        p720 -> copy(p720 = false, uhd = false)
+        uhd -> copy(p720 = true, uhd = false)
+        else -> copy(p720 = false, uhd = true)
+    }
 }
 
 enum class Subject { EVERYONE, ME }
