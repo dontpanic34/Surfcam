@@ -297,6 +297,10 @@ class RecordingEngine(private val context: Context) {
             }
             camera = source
             beginBatteryLog()
+            // Mesure batterie : jamais bloquante. Si elle échoue, on filme quand même, sans rapport batterie.
+            energy = try { EnergyMeter(context, { _state.value.clipActive }, { activeIntervalMs }).also { it.start() } } catch (e: Throwable) {
+                SessionLog.ev("ERREUR", "mesure batterie désactivée : ${e.message}"); null
+            }
             if (options.storage != StorageTarget.PHONE) com.surfcam.app.data.storage.StorageDiag.monitor(context, options.storage, 90)
             startSafetyChecks()
         } catch (e: Throwable) {
@@ -313,12 +317,16 @@ class RecordingEngine(private val context: Context) {
     fun stop() {
         if (_state.value.phase == Phase.IDLE || _state.value.phase == Phase.PREVIEW) return
         stopSafetyChecks()
+        val detectionSummary = try { analysis?.narrator?.summary() } catch (_: Throwable) { null }
         unregisterThermalListener()
         releaseCamera()
         teardownPipeline()
         follower?.stop()
         follower = null
         val batteryLine = endBatteryLog()
+        energy?.let { m -> try { SessionLog.ev("batterie", "\n" + m.stopAndReport()) } catch (e: Throwable) { SessionLog.ev("ERREUR", "rapport batterie impossible : ${e.message}") } }
+        energy = null
+        detectionSummary?.let { SessionLog.ev("détection", it) }
         val summary = buildSummary() + (batteryLine?.let { "\n$it" } ?: "")
         Trail.mark("FIN")
         SessionLog.ev("bilan", summary.replace("\n", " | "))
@@ -1295,6 +1303,7 @@ class RecordingEngine(private val context: Context) {
 
     // Consommation de la session : charge au départ et à l'arrêt, et si le téléphone a été branché entre-temps.
     private var batteryStartPercent = -1
+    private var energy: EnergyMeter? = null
     private var batteryStartUah = -1L
     private var sessionStartMs = 0L
 

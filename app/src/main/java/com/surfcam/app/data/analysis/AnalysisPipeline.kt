@@ -95,6 +95,9 @@ class AnalysisPipeline(
     @Volatile
     var brain: com.surfcam.core.SurfBrain? = null
 
+    /** Récit de la détection pour le rapport (personnes, « croit voir », oui/non). */
+    val narrator = DetectionNarrator()
+
     /** Cap de la caméra (degrés) à un instant donné de l'horloge des images (µs) : gyroscope horodaté. */
     @Volatile
     var headingAt: ((Long) -> Double?)? = null
@@ -406,6 +409,7 @@ class AnalysisPipeline(
         lastDecisionUs = decisionUs
         lastBrainDoneUs = com.surfcam.app.data.engine.Diag.nowUs()
         lastHfov = hfov
+        try { narrator.onFrame(b, out, decisionUs) } catch (_: Throwable) {}
         out.rideEvent?.let { e ->
             val text = when (e) {
                 is com.surfcam.core.ride.RideEvent.Started -> "départ piste #${e.trackId} : vitesse %.1f corps/s, rapport h/l %.2f".format(e.triggerSpeed, e.triggerAspect)

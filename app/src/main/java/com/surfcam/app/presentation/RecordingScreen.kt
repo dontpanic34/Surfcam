@@ -163,6 +163,7 @@ fun RecordingScreen(
     DisposableEffect(asleep) {
         val window = (view.context as? android.app.Activity)?.window
         window?.attributes = window?.attributes?.also { it.screenBrightness = if (asleep) 0.01f else -1f }
+        com.surfcam.app.data.engine.EnergyMeter.screenDark = asleep
         onDispose {
             window?.attributes = window?.attributes?.also { it.screenBrightness = -1f }
         }
