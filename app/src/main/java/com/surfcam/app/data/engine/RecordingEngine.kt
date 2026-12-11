@@ -287,14 +287,28 @@ class RecordingEngine(private val context: Context) {
             unregisterThermalListener()
             power.addThermalStatusListener(mainExecutor, thermalListener)
 
-            source = Camera2Source(context)
-            val firstTry = tryStart(source, options.targetFps, displayRotationDegrees, options)
-            if (!firstTry) {
-                teardownPipeline()
-                if (!tryStart(source, 30, displayRotationDegrees, options)) {
-                    throw IllegalStateException("L'encodeur vidéo H.265 n'a pas démarré")
+            // Filmer avant tout : si la qualité choisie ne démarre pas (60 i/s refusé, caméra encore occupée ou service caméra
+            // en redémarrage), on réessaie en 30 i/s, puis en 1080p 30 i/s. On ne renonce qu'après ces trois essais.
+            val attempts = listOf(options.targetFps to options, 30 to options, 30 to options.copy(p720 = false, uhd = false))
+            var lastError: Throwable? = null
+            var started = false
+            for ((i, attempt) in attempts.withIndex()) {
+                if (i > 0 && attempt == attempts[i - 1]) continue
+                waitForBackCamera(5_000)
+                val s = Camera2Source(context)
+                source = s
+                val ok = try { tryStart(s, attempt.first, displayRotationDegrees, attempt.second) } catch (e: Throwable) { lastError = e; false }
+                if (ok) {
+                    if (i > 0) SessionLog.ev("ERREUR", "qualité demandée impossible (${lastError?.message ?: "encodeur"}) : repli sur ${attempt.second.qualityLabel} ${attempt.first} i/s")
+                    started = true
+                    break
                 }
+                SessionLog.ev("ERREUR", "démarrage ${attempt.second.qualityLabel} ${attempt.first} i/s raté : ${lastError?.message ?: "encodeur"}")
+                try { s.release() } catch (_: Throwable) {}
+                try { teardownPipeline() } catch (_: Throwable) {}
+                source = null
             }
+            if (!started) throw lastError ?: IllegalStateException("L'encodeur vidéo H.265 n'a pas démarré")
             camera = source
             beginBatteryLog()
             // Mesure batterie : jamais bloquante. Si elle échoue, on filme quand même, sans rapport batterie.
@@ -314,6 +328,19 @@ class RecordingEngine(private val context: Context) {
     }
 
     @Synchronized
+    /** Attend que le service caméra liste une caméra arrière (il peut redémarrer après un échec) ; au plus [timeoutMs]. */
+    private fun waitForBackCamera(timeoutMs: Long) {
+        val manager = context.getSystemService(android.hardware.camera2.CameraManager::class.java) ?: return
+        val deadline = SystemClock.elapsedRealtime() + timeoutMs
+        while (SystemClock.elapsedRealtime() < deadline) {
+            val ok = try {
+                manager.cameraIdList.any { manager.getCameraCharacteristics(it).get(android.hardware.camera2.CameraCharacteristics.LENS_FACING) == android.hardware.camera2.CameraCharacteristics.LENS_FACING_BACK }
+            } catch (_: Throwable) { false }
+            if (ok) return
+            try { Thread.sleep(250) } catch (_: InterruptedException) { return }
+        }
+    }
+
     fun stop() {
         if (_state.value.phase == Phase.IDLE || _state.value.phase == Phase.PREVIEW) return
         stopSafetyChecks()
