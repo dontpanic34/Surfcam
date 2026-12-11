@@ -67,6 +67,7 @@ fun SettingsPage(
     val exporter = remember { com.surfcam.app.data.library.Exporter(context) }
     var showInfo by remember { mutableStateOf(false) }
     var showExport by remember { mutableStateOf(false) }
+    var showTidy by remember { mutableStateOf(false) }
     var showDiag by remember { mutableStateOf(false) }
     var note by remember { mutableStateOf<String?>(null) }
 
@@ -146,6 +147,7 @@ fun SettingsPage(
             item {
                 S3Group {
                     S3Row("Exporter une journée vers Drive", "Vidéos, rapports, journaux du jour choisi") { showExport = true }
+                    S3Row("Ranger des vidéos transférées", "Remet dans SurfCam les vidéos copiées depuis un autre téléphone") { showTidy = true }
                     S3Row("Envoyer le rapport (sans vidéos)", "Rapport, journal de capteurs : quelques Mo, à joindre dans la conversation") {
                         note = try { SessionShare.shareReportsOnly(context) } catch (e: Exception) { "Envoi impossible : ${e.message}" }
                     }
@@ -178,6 +180,7 @@ fun SettingsPage(
 
     if (showInfo) InfoDialog(state, options, onOptionsChange, engine, running, onOpenGimbal = { showInfo = false; onOpenGimbal() }) { showInfo = false }
     if (showExport) ExportDayDialog(exporter) { showExport = false }
+    if (showTidy) TidyDialog { showTidy = false }
     if (showDiag) StorageDiagDialog(
         volumeName = storages.firstOrNull { it.name == options.storage && it.removable }?.name ?: storages.firstOrNull { it.removable }?.name,
         onClose = { showDiag = false },
