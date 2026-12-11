@@ -3,7 +3,9 @@ package com.surfcam.app.data.storage
 import android.content.ContentValues
 import android.content.Context
 import android.net.Uri
+import android.provider.DocumentsContract
 import android.provider.MediaStore
+import java.security.MessageDigest
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 
@@ -11,7 +13,7 @@ import java.util.concurrent.TimeUnit
  * Envoie en arrière-plan, vers le support choisi (carte SD), les fichiers que l'enregistrement vient d'écrire sur le téléphone.
  * L'enregistrement ne dépend ainsi jamais de la carte (bus USB, hub, alimentation) : si elle disparaît ou se réinitialise, les
  * fichiers attendent sur le téléphone et la copie reprend dès qu'elle revient. Un fichier n'est effacé du téléphone qu'une fois
- * sa copie vérifiée à l'octet près. Les envois en attente survivent à un redémarrage de l'appli.
+ * sa copie vérifiée à l'octet près (carte USB par SAF : effacement définitif, voulu par l'utilisateur pour libérer la place). Les envois en attente survivent à un redémarrage de l'appli.
  */
 object SdMover {
     private const val SEP = "\u0001"
@@ -89,6 +91,7 @@ object SdMover {
             StorageDiag.log("ENVOI VERS LA CARTE : « ${job.name} » n'existe plus sur le téléphone, abandon")
             return true
         }
+        if (job.volume == SafCard.VOLUME) return processSaf(app, job, source, sourceSize)
         if (!MediaStore.getExternalVolumeNames(app).contains(job.volume)) return false
         val values = ContentValues().apply {
             put(MediaStore.Video.Media.DISPLAY_NAME, job.name)
@@ -114,6 +117,74 @@ object SdMover {
         forget(app, job)
         StorageDiag.log("ENVOI VERS LA CARTE : « ${job.name} » copié sur la carte (${sourceSize / (1024 * 1024)} Mo) ; copie téléphone conservée")
         return true
+    }
+
+    /**
+     * Carte USB par SAF : copie, puis relecture complète depuis la carte et comparaison SHA-256 avec l'original. Seulement si
+     * tout concorde, l'original est effacé définitivement du téléphone (pas de corbeille), pour libérer la place pendant la
+     * session (choix explicite de l'utilisateur). Au moindre doute, l'original reste et on réessaie plus tard.
+     */
+    private fun processSaf(app: Context, job: Job, source: Uri, sourceSize: Long): Boolean {
+        val resolver = app.contentResolver
+        if (!SafCard.isReady(app)) return false
+        val dir = SafCard.folder(app, job.path) ?: return false
+        // Un essai précédent interrompu a pu laisser un fichier partiel du même nom : on écrit sous un nom provisoire.
+        // Les appelants ajoutent « .mp4 » à un nom qui le contient parfois déjà : un seul suffixe sur la carte.
+        val finalName = job.name.replace(Regex("""(\.mp4)+$"""), ".mp4")
+        val tmpName = finalName + ".part"
+        SafCard.child(app, dir, tmpName)?.let { try { DocumentsContract.deleteDocument(resolver, it) } catch (_: Exception) {} }
+        val target = DocumentsContract.createDocument(resolver, dir, "application/octet-stream", tmpName) ?: return false
+        try {
+            val srcHash = resolver.openInputStream(source)!!.use { input ->
+                resolver.openOutputStream(target, "w")!!.use { output -> copyHashing(input, output) }
+            }
+            val (copiedSize, copiedHash) = resolver.openInputStream(target)!!.use { readHashing(it) }
+            if (copiedSize != sourceSize || !copiedHash.contentEquals(srcHash)) {
+                DocumentsContract.deleteDocument(resolver, target)
+                StorageDiag.log("ENVOI VERS LA CARTE : copie de « ${job.name} » non conforme ($copiedSize sur $sourceSize octets), nouvel essai")
+                return false
+            }
+        } catch (e: Exception) {
+            try { DocumentsContract.deleteDocument(resolver, target) } catch (_: Exception) {}
+            throw e
+        }
+        // Nom définitif : s'il existe déjà un fichier de ce nom (copie précédente identique), le fournisseur ajoute un suffixe.
+        val final = DocumentsContract.renameDocument(resolver, target, finalName) ?: target
+        val deleted = try { resolver.delete(source, null, null) > 0 } catch (e: Exception) {
+            StorageDiag.log("ENVOI VERS LA CARTE : « ${job.name} » copié et vérifié, mais effacement du téléphone impossible : ${e.message}")
+            false
+        }
+        forget(app, job)
+        StorageDiag.log("ENVOI VERS LA CARTE : « ${job.name} » copié et vérifié sur la carte USB (${sourceSize / (1024 * 1024)} Mo) ; " +
+            (if (deleted) "effacé du téléphone" else "copie téléphone conservée") + " · $final")
+        return true
+    }
+
+    private fun copyHashing(input: java.io.InputStream, output: java.io.OutputStream): ByteArray {
+        val md = MessageDigest.getInstance("SHA-256")
+        val buf = ByteArray(1024 * 1024)
+        while (true) {
+            val n = input.read(buf)
+            if (n < 0) break
+            md.update(buf, 0, n)
+            output.write(buf, 0, n)
+        }
+        output.flush()
+        (output as? java.io.FileOutputStream)?.fd?.sync()
+        return md.digest()
+    }
+
+    private fun readHashing(input: java.io.InputStream): Pair<Long, ByteArray> {
+        val md = MessageDigest.getInstance("SHA-256")
+        val buf = ByteArray(1024 * 1024)
+        var total = 0L
+        while (true) {
+            val n = input.read(buf)
+            if (n < 0) break
+            md.update(buf, 0, n)
+            total += n
+        }
+        return total to md.digest()
     }
 
     @Synchronized

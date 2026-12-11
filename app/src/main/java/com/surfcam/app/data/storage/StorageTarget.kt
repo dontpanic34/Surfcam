@@ -44,20 +44,25 @@ class StorageTarget(context: Context) {
     fun available(): List<StorageChoice> = manager.storageVolumes.mapNotNull { v ->
         val name = v.mediaStoreVolumeName ?: return@mapNotNull null
         if (v.state != Environment.MEDIA_MOUNTED) return@mapNotNull null
+        // Carte USB montée « invisible » (hub) : listée par Android mais inutilisable par MediaStore ; elle passe par SafCard.
+        if (!v.isPrimary && !isKnownToMediaStore(name)) return@mapNotNull null
         StorageChoice(name, labelOf(v), v.isRemovable, freeOf(v))
-    }
+    } + listOfNotNull(
+        // Carte branchée par un hub USB : invisible pour MediaStore, accessible seulement par le dossier choisi (SAF).
+        if (SafCard.isReady(appContext)) StorageChoice(SafCard.VOLUME, SafCard.label(appContext), removable = false, SafCard.freeBytes(appContext)) else null,
+    )
 
     fun labelOf(volumeName: String): String =
-        manager.storageVolumes.firstOrNull { it.mediaStoreVolumeName == volumeName }?.let(::labelOf) ?: "Support retiré"
+        if (volumeName == SafCard.VOLUME) SafCard.label(appContext) else manager.storageVolumes.firstOrNull { it.mediaStoreVolumeName == volumeName }?.let(::labelOf) ?: "Support retiré"
 
     /** Espace libre du volume courant ; null si inconnu. */
     /** Espace libre du téléphone, où les fichiers sont d'abord écrits avant d'être envoyés sur la carte ; null si inconnu. */
     fun phoneFreeBytes(): Long? = freeOf(manager.storageVolumes.firstOrNull { it.isPrimary })
 
-    fun freeBytes(): Long? = freeOf(manager.storageVolumes.firstOrNull { it.mediaStoreVolumeName == volume })
+    fun freeBytes(): Long? = if (volume == SafCard.VOLUME) SafCard.freeBytes(appContext) else freeOf(manager.storageVolumes.firstOrNull { it.mediaStoreVolumeName == volume })
 
     /** Le volume courant est-il toujours monté ? Faux = carte retirée ou câble débranché pour de bon. */
-    fun isVolumeMounted(): Boolean = manager.storageVolumes.any { it.mediaStoreVolumeName == volume && it.state == Environment.MEDIA_MOUNTED }
+    fun isVolumeMounted(): Boolean = if (volume == SafCard.VOLUME) SafCard.isReady(appContext) else manager.storageVolumes.any { it.mediaStoreVolumeName == volume && it.state == Environment.MEDIA_MOUNTED }
 
     /** Texte exact de la panne : « retiré » seulement si le support a vraiment disparu, sinon l'erreur d'écriture. */
     fun describeFailure(e: Exception?): String {
@@ -70,6 +75,7 @@ class StorageTarget(context: Context) {
      * fera l'enregistrement. Renvoie null si tout va bien, sinon le message de l'erreur.
      */
     fun testWrite(volumeName: String): String? {
+        if (volumeName == SafCard.VOLUME) return SafCard.testWrite(appContext)
         if (volumeName != PHONE && !awaitKnown(volumeName, 4_000L)) return "Le support n'est pas (encore) connu du système de médias : débranche et rebranche le lecteur, puis réessaie."
         val resolver = appContext.contentResolver
         val values = android.content.ContentValues().apply {
@@ -101,7 +107,7 @@ class StorageTarget(context: Context) {
 
     /** MediaStore connaît-il ce volume pour l'instant ? (Un support peut être « monté » pour Android mais pas encore pour MediaStore.) */
     fun isKnownToMediaStore(volumeName: String = volume): Boolean =
-        volumeName == PHONE || MediaStore.getExternalVolumeNames(appContext).contains(volumeName)
+        volumeName == PHONE || (volumeName == SafCard.VOLUME && SafCard.isReady(appContext)) || MediaStore.getExternalVolumeNames(appContext).contains(volumeName)
 
     /**
      * Attend (jusqu'à [timeoutMs]) que le volume courant soit prêt pour MediaStore. Le message « Volume … not found »

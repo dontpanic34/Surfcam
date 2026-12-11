@@ -71,6 +71,15 @@ fun SettingsPage(
     var showCloud by remember { mutableStateOf(false) }
     var showDiag by remember { mutableStateOf(false) }
     var note by remember { mutableStateOf<String?>(null) }
+    val pickCard = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree()) { tree ->
+        if (tree != null) {
+            note = try {
+                com.surfcam.app.data.storage.SafCard.remember(context, tree)
+                onOptionsChange(options.copy(storage = com.surfcam.app.data.storage.SafCard.VOLUME))
+                "Carte USB choisie : les vidéos y seront envoyées et effacées du téléphone une fois vérifiées."
+            } catch (e: Exception) { "Accès à la carte refusé : ${e.message}" }
+        }
+    }
 
     val version = remember { try { context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "?" } catch (_: Exception) { "?" } }
     val used = videos.filter { !it.pending }
@@ -140,6 +149,10 @@ fun SettingsPage(
                         ) {}
                     }
                     if (storages.isEmpty()) S3Row("Supports", byVolume.entries.joinToString { "${it.key} : ${s3Size(it.value.sumOf { v -> v.sizeBytes })}" }.ifEmpty { "—" }, trailing = "") {}
+                    S3Row(
+                        "Choisir la carte USB (hub)",
+                        "Ouvre le sélecteur : touche la carte, puis « Utiliser ce dossier ». Vidéos envoyées sur la carte puis effacées du téléphone après vérification.",
+                    ) { pickCard.launch(null) }
                     S3Row("Faire de la place", "Doublons, enregistrements complets déjà triés…", enabled = !running) { onCleanup() }
                     S3Row(
                         "Diagnostic de la carte SD", "Vérifie que la carte accepte l'écriture",
