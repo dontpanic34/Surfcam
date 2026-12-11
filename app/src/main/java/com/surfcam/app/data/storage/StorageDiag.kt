@@ -142,6 +142,7 @@ object StorageDiag {
     }
 
     private fun stateOf(context: Context, volumeName: String): String {
+        if (volumeName == SafCard.VOLUME) return if (SafCard.isReady(context)) "mounted (carte USB)" else "ABSENT (carte USB)"
         val sm = context.getSystemService(StorageManager::class.java)
         return sm.storageVolumes.firstOrNull { it.mediaStoreVolumeName == volumeName }?.state ?: "ABSENT"
     }
