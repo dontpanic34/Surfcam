@@ -190,7 +190,15 @@ class Exporter(context: Context) {
         const val GROUP_REPORTS = "Rapports, journaux, vignettes, notes"
     }
 
-    enum class Status { SENT, PARTIAL, MISSING }
+    /** UPLOADING : SurfCam a remis le fichier complet à l'appli Drive, qui le met encore en ligne (le Drive affiche alors une taille plus petite). */
+    enum class Status { SENT, UPLOADING, PARTIAL, MISSING }
+
+    // Fichiers que SurfCam a copiés en entier vers le dossier d'export (clé « dossier/nom », valeur : taille). Sert à ne pas
+    // prendre pour « incomplet » un fichier que l'appli Drive est simplement en train de mettre en ligne.
+    private fun handedKey(item: Item) = "remis_${item.folder}/${item.name}"
+    private fun wasHanded(item: Item) = item.size > 0 && prefs.getLong(handedKey(item), -1L) == item.size
+    /** Oublie qu'un fichier a été remis à Drive : le prochain envoi le refera entièrement. */
+    fun forget(item: Item) { prefs.edit().remove(handedKey(item)).apply() }
 
     /**
      * Ce qui est déjà dans le dossier d'export, fichier par fichier, sans rien créer ni envoyer : envoyé (même nom et même
@@ -209,6 +217,7 @@ class Exporter(context: Context) {
                 out["${item.folder}/${item.name}"] = when {
                     there == null -> Status.MISSING
                     item.alwaysResend || item.size <= 0 || there >= item.size -> Status.SENT
+                    wasHanded(item) -> Status.UPLOADING
                     else -> Status.PARTIAL
                 }
             }
@@ -233,6 +242,9 @@ class Exporter(context: Context) {
             val dirId = folderCache.getOrPut(item.folder) { ensureFolder(tree, rootId, item.folder) }
             val old = children(tree, dirId)[item.name]
             if (!item.alwaysResend && old != null && old.second >= item.size && old.second > 0L) { onBytes(item.size); return null }
+            // Déjà remis en entier à Drive, qui le met en ligne : surtout ne pas le supprimer ni le renvoyer (ça relançait sa
+            // mise en ligne à zéro, d'où les fichiers « refusés » vingt fois).
+            if (!item.alwaysResend && old != null && wasHanded(item)) { onBytes(item.size); return null }
             if (item.size > 0 && phoneFreeBytes() < item.size + 300_000_000L) return "téléphone presque plein : laisse l'appli Drive finir d'envoyer, puis reprends"
             val dirUri = DocumentsContract.buildDocumentUriUsingTree(tree, dirId)
             val mime = if (item.name.endsWith(".mp4")) "video/mp4" else if (item.name.endsWith(".jpg")) "image/jpeg" else if (item.name.endsWith(".m4a")) "audio/mp4" else "text/plain"
@@ -271,7 +283,8 @@ class Exporter(context: Context) {
             }
             onBytes(copied)
             // On juge sur ce qui a été réellement copié : la taille affichée par Drive peut rester l'ancienne quelques minutes.
-            if (item.size > 0 && copied != item.size) "copie incomplète (${copied / 1_000_000} Mo sur ${item.size / 1_000_000} Mo) : touche pour réessayer" else null
+            if (item.size > 0 && copied != item.size) "copie incomplète (${copied / 1_000_000} Mo sur ${item.size / 1_000_000} Mo) : touche pour réessayer"
+            else { if (item.size > 0) prefs.edit().putLong(handedKey(item), item.size).apply(); null }
         } catch (e: Exception) {
             val m = e.message ?: e.javaClass.simpleName
             if (m.contains("ENOSPC")) "téléphone plein (l'appli Drive garde une copie en attente d'envoi)" else m
