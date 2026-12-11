@@ -61,6 +61,7 @@ private sealed interface Tile {
     data object Sent : Tile
     data object Missing : Tile
     data object Partial : Tile
+    data object Uploading : Tile
     data object Queued : Tile
     data class Sending(val fraction: Float) : Tile
     data class Failed(val why: String) : Tile
@@ -114,6 +115,7 @@ internal fun ExportDayScreen(exporter: Exporter, day: java.time.LocalDate, onClo
                 tiles[k] = when (st?.get(k)) {
                     Exporter.Status.SENT -> Tile.Sent
                     Exporter.Status.PARTIAL -> Tile.Partial
+                    Exporter.Status.UPLOADING -> Tile.Uploading
                     else -> Tile.Missing
                 }
             }
@@ -193,9 +195,9 @@ internal fun ExportDayScreen(exporter: Exporter, day: java.time.LocalDate, onClo
                 Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
                     // En-tête : retour, jour, bilan.
                     val list = items.orEmpty()
-                    val sent = list.count { tiles[keyOf(it)] == Tile.Sent }
+                    val sent = list.count { tiles[keyOf(it)] == Tile.Sent || tiles[keyOf(it)] == Tile.Uploading }
                     val failed = list.count { tiles[keyOf(it)] is Tile.Failed }
-                    val missing = list.filter { tiles[keyOf(it)] != Tile.Sent }
+                    val missing = list.filter { tiles[keyOf(it)] != Tile.Sent && tiles[keyOf(it)] != Tile.Uploading }
                     val sel = list.filter { selected[keyOf(it)] == true }
                     Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text("‹", color = SurfColors.Foam, fontSize = 26.sp, modifier = Modifier.clip(CircleShape).clickable(enabled = !running) { onClose() }.padding(horizontal = 14.dp, vertical = 4.dp))
@@ -263,7 +265,7 @@ internal fun ExportDayScreen(exporter: Exporter, day: java.time.LocalDate, onClo
                                 val group = list.filter { it.folder == folder && it.name.endsWith(".mp4") }
                                 if (group.isEmpty()) continue
                                 item(span = { GridItemSpan(maxLineSpan) }, key = "h-$folder") {
-                                    val ok = group.count { tiles[keyOf(it)] == Tile.Sent }
+                                    val ok = group.count { tiles[keyOf(it)] == Tile.Sent || tiles[keyOf(it)] == Tile.Uploading }
                                     Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                         Text(title, color = SurfColors.Foam, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                                         Text("$ok / ${group.size}", color = if (ok == group.size) CSent else SurfColors.Muted, fontSize = 13.sp, fontWeight = FontWeight.Bold)
@@ -275,6 +277,10 @@ internal fun ExportDayScreen(exporter: Exporter, day: java.time.LocalDate, onClo
                                         val k = keyOf(item)
                                         when (val t = tiles[k]) {
                                             is Tile.Failed -> { banner = "Échec de « ${shortName(item.name, day)} » : ${t.why}. Touche-le de nouveau pour le réessayer."; tiles[k] = Tile.Missing; selected[k] = true }
+                                            Tile.Uploading -> if (banner?.startsWith("☁ « ${shortName(item.name, day)}") == true) {
+                                                exporter.forget(item); tiles[k] = Tile.Missing; selected[k] = true
+                                                banner = "« ${shortName(item.name, day)} » sera renvoyé en entier."
+                                            } else banner = "☁ « ${shortName(item.name, day)} » est complet dans l'appli Drive, qui le met en ligne (le Drive affiche une taille plus petite en attendant). Rien à faire. Touche-le encore pour le renvoyer quand même."
                                             Tile.Sent -> banner = "« ${shortName(item.name, day)} » est déjà sur le Drive (même taille)."
                                             else -> if (selected[k] == true) selected.remove(k) else selected[k] = true
                                         }
@@ -283,7 +289,7 @@ internal fun ExportDayScreen(exporter: Exporter, day: java.time.LocalDate, onClo
                             }
                             if (textItems.isNotEmpty()) {
                                 item(span = { GridItemSpan(maxLineSpan) }, key = "h-textes") {
-                                    val ok = textItems.count { tiles[keyOf(it)] == Tile.Sent }
+                                    val ok = textItems.count { tiles[keyOf(it)] == Tile.Sent || tiles[keyOf(it)] == Tile.Uploading }
                                     Column(Modifier.padding(top = 10.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                         Row(verticalAlignment = Alignment.CenterVertically) {
                                             Text("Rapports, journaux, notes, silhouettes", color = SurfColors.Foam, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
@@ -322,7 +328,7 @@ private fun ExportTile(item: Exporter.Item, t: Tile, isSelected: Boolean, day: j
         }
     }
     val edge = when {
-        t == Tile.Sent -> CSent
+        t == Tile.Sent || t == Tile.Uploading -> CSent
         t is Tile.Failed -> CFail
         t is Tile.Sending || t == Tile.Queued -> CWait
         isSelected -> CSel
@@ -343,6 +349,7 @@ private fun ExportTile(item: Exporter.Item, t: Tile, isSelected: Boolean, day: j
                 is Tile.Sending -> LinearProgressIndicator(progress = { t.fraction }, modifier = Modifier.fillMaxWidth().height(4.dp).padding(top = 2.dp), color = CWait)
                 is Tile.Failed -> Text(t.why, color = CFail, fontSize = 9.sp, maxLines = 1)
                 Tile.Partial -> Text("incomplet sur le Drive : sera remplacé", color = CWait, fontSize = 9.sp)
+                Tile.Uploading -> Text("complet · Drive le met en ligne", color = CSent, fontSize = 9.sp)
                 else -> {}
             }
         }
@@ -353,6 +360,7 @@ private fun ExportTile(item: Exporter.Item, t: Tile, isSelected: Boolean, day: j
 private fun Badge(t: Tile) {
     val (txt, bg) = when (t) {
         Tile.Sent -> "✓" to CSent
+        Tile.Uploading -> "☁" to CSent
         is Tile.Failed -> "✗" to CFail
         is Tile.Sending, Tile.Queued -> "⏳" to CWait
         Tile.Partial -> "!" to CWait
