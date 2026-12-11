@@ -35,6 +35,12 @@ data class SessionOptions(
      * filme. Mis à faux quand le téléphone l'a refusée, pour repartir en zoom dynamique sur une seule caméra.
      */
     val allowDual: Boolean = true,
+    /**
+     * Essai (option) : double caméra. Le plan large de l'objectif principal repère les surfeurs, le téléobjectif ×5 filme. Si le
+     * téléphone refuse les deux objectifs ou si le plan large ne repère personne pendant les premières minutes, la session
+     * repasse toute seule au ×5 seul (le réglage normal), pour ne pas rater de vagues.
+     */
+    val tryDual: Boolean = false,
     /** Qui filmer : tout le monde, ou seulement moi (repéré par la couleur de mon manchon, en ×5 optique). */
     val subject: Subject = Subject.EVERYONE,
     /** Couleur du manchon que l'utilisateur porte pour être repéré parmi les surfeurs ; null = aucune. */

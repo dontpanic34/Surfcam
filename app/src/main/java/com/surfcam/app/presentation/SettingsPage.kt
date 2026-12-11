@@ -99,6 +99,10 @@ fun SettingsPage(
                         "Filmer en 720p (place ×3)", "≈ ${options.copy(p720 = true).gigabytesPerHour()} Go/h au lieu de ${options.copy(p720 = false).gigabytesPerHour()} Go/h · la détection ne change pas",
                         options.p720, enabled = !running,
                     ) { onOptionsChange(options.copy(p720 = it)) }
+                    S3Switch(
+                        "Essai : double caméra", "Le grand-angle repère les surfeurs, le ×5 filme. Si ça ne marche pas (refus du téléphone ou personne repéré en 2 min), retour tout seul au ×5 seul",
+                        options.tryDual, enabled = !running,
+                    ) { onOptionsChange(options.copy(tryDual = it)) }
                     S3Switch("Écran noir après 1 min", "Économise la batterie ; touche l'écran pour le rallumer", options.sleepScreen) { onOptionsChange(options.copy(sleepScreen = it)) }
                     S3Switch("Flash clignotant", "Pour voir de l'eau que ça filme", options.ledBlink) { onOptionsChange(options.copy(ledBlink = it)) }
                     S3Switch("Témoin large", "Filme tout le pic en même temps · ≈ 3,6 Go/h", options.wideWitness, enabled = !running) { onOptionsChange(options.copy(wideWitness = it)) }

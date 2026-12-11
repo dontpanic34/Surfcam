@@ -608,12 +608,14 @@ class RecordingEngine(private val context: Context) {
         // pas (jamais de repli silencieux sur l'objectif principal recadré).
         // Zoom dynamique si le zoom choisi à l'aperçu est sous ×5 : caméra logique (zoom continu, le téléphone passe lui-même
         // sur le téléobjectif à ×5, sinon on l'ouvre de force). Plancher ×2 : plus large, les surfeurs sont trop petits pour la détection.
-        val watch = desiredZoom.coerceIn(MIN_WATCH_ZOOM, TELE_ZOOM)
+        // Plan large de la double caméra : le zoom de l'aperçu s'il est sous ×5, sinon ×3.
+        val watch = (if (desiredZoom < TELE_ZOOM - 0.05f) desiredZoom else DUAL_WATCH_DEFAULT).coerceIn(MIN_WATCH_ZOOM, TELE_ZOOM)
         // Session du 09/12/2026 : à ×3,6 en double caméra, l'objectif principal n'a vu personne (0 vague) alors que le ×5 seul
         // voyait des surfeurs sur 41 % des images. Désormais on filme et on détecte TOUJOURS sur le téléobjectif ×5, quel que soit
         // le zoom de l'aperçu (double caméra et zoom dynamique désactivés, code conservé derrière WIDE_WATCH).
-        val wantsWide = WIDE_WATCH && watch < TELE_ZOOM - 0.05f
-        if (!WIDE_WATCH && watch < TELE_ZOOM - 0.05f) SessionLog.ev("objectif", "aperçu à ×%.1f : la session filme et détecte quand même au téléobjectif ×5 (double caméra désactivée)".format(watch))
+        // Exception : l'option d'essai « double caméra » (options.tryDual), avec retour automatique au ×5 seul si elle échoue.
+        val wantsWide = (WIDE_WATCH && desiredZoom < TELE_ZOOM - 0.05f) || (options.tryDual && options.allowDual)
+        if (!wantsWide && desiredZoom < TELE_ZOOM - 0.05f) SessionLog.ev("objectif", "aperçu à ×%.1f : la session filme et détecte quand même au téléobjectif ×5".format(desiredZoom))
         // Base de l'appli : DOUBLE CAMÉRA. Le plan large (objectif principal, recadré au zoom choisi à l'aperçu) détecte ; le
         // téléobjectif ×5 filme en continu et le gimbal le pointe sur le surfeur repéré. Aucun changement d'objectif dans le film.
         var probe: CameraProbe = source.probe(maxFps, Lens.TELE, hd = true, hdr = options.hdr, p720 = options.p720)
@@ -621,7 +623,11 @@ class RecordingEngine(private val context: Context) {
             probe.wideAnalysisSize != null && probe.wideFocalPx1x > 0f
         // Repli si le téléphone n'offre pas les deux objectifs ensemble : une seule caméra qui surveille au zoom choisi et passe
         // au ×5 au départ d'un surfeur (zoom dynamique).
-        val dynamic = wantsWide && !dual
+        // Jamais de zoom dynamique pour l'essai double caméra : s'il est impossible, c'est le ×5 seul.
+        val dynamic = WIDE_WATCH && wantsWide && !dual
+        dualCheckStartMs = if (dual) android.os.SystemClock.elapsedRealtime() else 0L
+        dualSnaps = 0; dualSeen = 0
+        if (options.tryDual && options.allowDual && !dual) _state.update { it.copy(message = "Double caméra impossible ici : on filme au ×5 seul (réglage normal).") }
         if (dynamic) probe = source.probe(maxFps, Lens.MAIN, hd = true, hdr = options.hdr, p720 = options.p720)
         watchZoom = if (dynamic) watch.coerceIn(probe.minZoom, probe.maxZoom) else null
         dualWatch = if (dual) watch else null
@@ -694,6 +700,7 @@ class RecordingEngine(private val context: Context) {
 
             override fun onSnapshot(snapshot: AnalysisSnapshot) {
                 _state.update { it.copy(analysis = if (dualWatch != null) onFilm(snapshot) else snapshot) }
+                checkDualHealth(snapshot)
                 follower?.let { f ->
                     val focal = _state.value.focalPx1x * _state.value.zoom
                     if (focal > 0f) {
@@ -891,7 +898,8 @@ class RecordingEngine(private val context: Context) {
         source.reportFile = camera2File
         source.open(probe, encoderSurface, previewSurface, pipeline?.surface, startZoom, witnessSurface = witnessSurface, analysisOnWide = dual, listener = object : Camera2Source.Listener {
             override fun onDualRefused(why: String) {
-                SessionLog.ev("double", "DOUBLE CAMÉRA REFUSÉE ($why) : nouvel essai sur une seule caméra (zoom dynamique)")
+                SessionLog.ev("double", "DOUBLE CAMÉRA REFUSÉE ($why) : nouvel essai au ×5 seul")
+                _state.update { it.copy(message = "Double caméra refusée par le téléphone : on filme au ×5 seul.") }
                 restartWithout { it.copy(allowDual = false) }
             }
 
@@ -980,6 +988,29 @@ class RecordingEngine(private val context: Context) {
     }
 
     /** Relance la session avec des options réduites (repli après un refus de la caméra), hors du fil de la caméra. */
+    // Contrôle de l'essai double caméra : si le plan large ne repère (presque) personne pendant les premières minutes, on
+    // repasse au ×5 seul. Le 09/12/2026, le plan large à ×3,6 n'avait vu personne sur 373 images (0 vague).
+    @Volatile private var dualCheckStartMs = 0L
+    @Volatile private var dualSnaps = 0
+    @Volatile private var dualSeen = 0
+
+    private fun checkDualHealth(snapshot: AnalysisSnapshot) {
+        if (dualWatch == null || dualCheckStartMs == 0L) return
+        dualSnaps++
+        if (snapshot.personsInFrame > 0) dualSeen++
+        val elapsed = android.os.SystemClock.elapsedRealtime() - dualCheckStartMs
+        if (elapsed < DUAL_CHECK_MS || _state.value.clipActive) return
+        val ratio = if (dualSnaps > 0) dualSeen.toFloat() / dualSnaps else 0f
+        dualCheckStartMs = 0L
+        if (ratio >= DUAL_MIN_SEEN) {
+            SessionLog.ev("double", "essai double caméra : le plan large repère des personnes sur %.0f %% des images (%d/%d) : on continue".format(ratio * 100, dualSeen, dualSnaps))
+            return
+        }
+        SessionLog.ev("double", "essai double caméra : personnes sur %.1f %% seulement des images du plan large (%d/%d) en %d s : retour au ×5 seul".format(ratio * 100, dualSeen, dualSnaps, elapsed / 1000))
+        _state.update { it.copy(message = "Le plan large ne repérait personne : retour au ×5 seul pour ne pas rater de vagues.") }
+        restartWithout { it.copy(allowDual = false) }
+    }
+
     private fun restartWithout(change: (SessionOptions) -> SessionOptions) {
         val opts = lastOptions ?: return
         val rotation = lastRotation
@@ -1561,6 +1592,12 @@ class RecordingEngine(private val context: Context) {
         const val TELE_ZOOM = 5f
         /** Surveillance au plan large (double caméra ou zoom dynamique). Désactivée le 10/12/2026 : on reste au ×5. */
         const val WIDE_WATCH = false
+        /** Zoom du plan large en double caméra quand l'aperçu est déjà à ×5. */
+        const val DUAL_WATCH_DEFAULT = 3f
+        /** Durée d'observation de l'essai double caméra avant de juger s'il marche. */
+        const val DUAL_CHECK_MS = 120_000L
+        /** Part minimale d'images du plan large où au moins une personne est repérée (le ×5 seul en voyait 41 % le 09/12). */
+        const val DUAL_MIN_SEEN = 0.05f
         const val ZOOM_SETTLE_MS = 700L
 
         /** Débit du témoin large : il sert à compter les vagues, pas à être beau (≈ 3,6 Go par heure). */
