@@ -229,6 +229,8 @@ fun SessionPage(ctx: S3Context, s: SessionSummary, onOpenRejects: () -> Unit, on
     val exporter = remember { com.surfcam.app.data.library.Exporter(context) }
     var exportDay by remember { mutableStateOf<java.time.LocalDate?>(null) }
     exportDay?.let { d -> ExportDayScreen(exporter, d, autoSend = true) { exportDay = null } }
+    var cardCopy by remember { mutableStateOf(false) }
+    if (cardCopy) CardCopyDialog { cardCopy = false }
     var surferMenu by remember { mutableStateOf<String?>(null) }
     var confirmFind by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
@@ -379,6 +381,8 @@ fun SessionPage(ctx: S3Context, s: SessionSummary, onOpenRejects: () -> Unit, on
                 S3Button("☁  Envoyer tout vers le Drive", Modifier.fillMaxWidth()) {
                     exportDay = java.time.Instant.ofEpochMilli(s.startMs).atZone(java.time.ZoneId.systemDefault()).toLocalDate()
                 }
+                // Copie les vidéos du téléphone vers la carte USB (vérifiées, puis effacées du téléphone) ; elles se lisent ensuite depuis la carte.
+                S3Button("▣  Copier sur la carte USB", Modifier.fillMaxWidth()) { cardCopy = true }
             }
         }
         item { S3Section("Surfeurs") }
