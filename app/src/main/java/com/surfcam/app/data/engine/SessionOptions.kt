@@ -71,11 +71,8 @@ data class SessionOptions(
     val qualityBadge: String get() = if (p720) "HD" else if (uhd) "4K" else "FHD"
 
     /** Qualité suivante au toucher de la pastille : 4K → HD → FHD → 4K. */
-    fun nextQuality(): SessionOptions = when {
-        p720 -> copy(p720 = false, uhd = false)
-        uhd -> copy(p720 = true, uhd = false)
-        else -> copy(p720 = false, uhd = true)
-    }
+    // Le HD 720p est retiré pour l'instant (14/12/2026 : message d'erreur sur l'aperçu) : la pastille alterne FHD ↔ 4K.
+    fun nextQuality(): SessionOptions = if (uhd) copy(p720 = false, uhd = false) else copy(p720 = false, uhd = true)
 }
 
 enum class Subject { EVERYONE, ME }

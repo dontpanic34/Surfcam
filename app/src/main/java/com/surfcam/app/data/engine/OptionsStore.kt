@@ -32,7 +32,7 @@ class OptionsStore(context: Context) {
             wideWitness = prefs.getBoolean("wideWitness", d.wideWitness),
             followGimbal = prefs.getBoolean("followGimbal", d.followGimbal),
             ledBlink = prefs.getBoolean("ledBlink", d.ledBlink),
-            p720 = prefs.getBoolean("p720", d.p720),
+            p720 = false, // 720p retiré pour l'instant (14/12/2026)
             uhd = prefs.getBoolean("uhd", d.uhd),
             tryDual = prefs.getBoolean("tryDual", d.tryDual),
             // Le manchon est abandonné : l'appli filme tout le monde, et l'on désigne ses vagues après la session.
