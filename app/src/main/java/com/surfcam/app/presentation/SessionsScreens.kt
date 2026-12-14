@@ -226,6 +226,9 @@ internal fun OfflineBanner() {
 fun SessionPage(ctx: S3Context, s: SessionSummary, onOpenRejects: () -> Unit, onOpenMine: () -> Unit, onBack: () -> Unit) {
     val context = LocalContext.current
     var share by remember { mutableStateOf(false) }
+    val exporter = remember { com.surfcam.app.data.library.Exporter(context) }
+    var exportDay by remember { mutableStateOf<java.time.LocalDate?>(null) }
+    exportDay?.let { d -> ExportDayScreen(exporter, d, autoSend = true) { exportDay = null } }
     var surferMenu by remember { mutableStateOf<String?>(null) }
     var confirmFind by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
@@ -370,6 +373,11 @@ fun SessionPage(ctx: S3Context, s: SessionSummary, onOpenRejects: () -> Unit, on
                         ctx.onLibrary(LibraryStart.Montage("s3-session-${s.startMs}", sessionTitle, waveKeys))
                     }
                     S3Button("Partager", Modifier.weight(1f), enabled = s.waves.isNotEmpty()) { share = true }
+                }
+                // Envoie vers le Drive tout ce que l'appli a enregistré ce jour-là : vagues, rejets, plans larges, session,
+                // rapports, journaux. Même écran que « Exporter une journée », avec l'envoi lancé d'un geste.
+                S3Button("☁  Envoyer tout vers le Drive", Modifier.fillMaxWidth()) {
+                    exportDay = java.time.Instant.ofEpochMilli(s.startMs).atZone(java.time.ZoneId.systemDefault()).toLocalDate()
                 }
             }
         }
