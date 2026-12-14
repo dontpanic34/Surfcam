@@ -67,7 +67,7 @@ private fun cardKey(name: String) = name.replace(Regex("""(\.mp4)+$"""), "")
  * avant. Une vidéo déjà sur la carte (même nom) n'est pas renvoyée.
  */
 @Composable
-internal fun CardCopyDialog(onClose: () -> Unit) {
+internal fun CardCopyDialog(initialDay: java.time.LocalDate? = null, onClose: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val library = remember { VideoLibrary(context) }
@@ -94,6 +94,16 @@ internal fun CardCopyDialog(onClose: () -> Unit) {
         }
     }
     LaunchedEffect(Unit) { reload() }
+    // Ouvert depuis une session : son jour est présélectionné ; s'il n'a plus rien à copier, on le dit au lieu de tout refaire.
+    var preselected by remember { mutableStateOf(false) }
+    LaunchedEffect(days, ready) {
+        val list = days ?: return@LaunchedEffect
+        if (initialDay == null || preselected || ready != true) return@LaunchedEffect
+        preselected = true
+        val d = list.firstOrNull { it.day == initialDay }
+        if (d != null) confirm = d
+        else note = "Cette journée est déjà entièrement sur la carte : rien à recopier."
+    }
     // Suivi de la file d'envoi (les copies continuent même si on ferme cette fenêtre).
     LaunchedEffect(Unit) {
         while (true) {

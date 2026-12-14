@@ -43,6 +43,11 @@ object SdMover {
     fun enqueue(c: Context, uri: Uri?, name: String, volume: String, relativePath: String) {
         if (uri == null || volume == StorageTarget.PHONE) return
         val job = Job(uri.toString(), name, volume, relativePath)
+        // Déjà en file pour la même carte (même fichier ou même nom) : on ne le met pas deux fois.
+        if (persisted(c).any { it.volume == volume && (it.uri == job.uri || (it.name == name && it.path == relativePath)) }) {
+            StorageDiag.log("ENVOI VERS LA CARTE : « $name » est déjà en file d'attente, pas de doublon")
+            return
+        }
         save(c, persisted(c) + job)
         queue.add(job)
         ensureWorker(c.applicationContext)

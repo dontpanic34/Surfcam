@@ -230,7 +230,7 @@ fun SessionPage(ctx: S3Context, s: SessionSummary, onOpenRejects: () -> Unit, on
     var exportDay by remember { mutableStateOf<java.time.LocalDate?>(null) }
     exportDay?.let { d -> ExportDayScreen(exporter, d, autoSend = true) { exportDay = null } }
     var cardCopy by remember { mutableStateOf(false) }
-    if (cardCopy) CardCopyDialog { cardCopy = false }
+    if (cardCopy) CardCopyDialog(java.time.Instant.ofEpochMilli(s.startMs).atZone(java.time.ZoneId.systemDefault()).toLocalDate()) { cardCopy = false }
     var surferMenu by remember { mutableStateOf<String?>(null) }
     var confirmFind by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
