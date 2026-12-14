@@ -243,6 +243,9 @@ fun ReviewStudioScreen(
     var messageAt by remember { mutableLongStateOf(0L) }
     fun say(text: String) { message = text; messageAt = System.currentTimeMillis() }
     var sheet by remember { mutableStateOf<String?>(null) } // "share", "actions"
+    val exporter = remember { com.surfcam.app.data.library.Exporter(context) }
+    var exportDay by remember { mutableStateOf<java.time.LocalDate?>(null) }
+    exportDay?.let { d -> ExportDayScreen(exporter, d, autoSend = true) { exportDay = null } }
     // Mosaïque (grille des vagues, comme une appli photo) ou frise ; choix gardé d'une session à l'autre.
     var mosaicMode by remember { mutableStateOf(prefs.getBoolean("mosaique", true)) }
     var mosaicFilter by remember { mutableIntStateOf(0) }
@@ -804,6 +807,7 @@ fun ReviewStudioScreen(
         Row(Modifier.fillMaxWidth().background(SurfColors.Deep).padding(horizontal = 4.dp, vertical = 6.dp), horizontalArrangement = Arrangement.SpaceAround, verticalAlignment = Alignment.CenterVertically) {
             if (sel == null) {
                 Tool("↗", "Partager") { player.pause(); sheet = "share" }
+                Tool("☁", "Drive") { player.pause(); exportDay = java.time.Instant.ofEpochMilli(sessionStartMs).atZone(java.time.ZoneId.systemDefault()).toLocalDate() }
             } else {
                 val st = stateOf(sel)
                 if (st == WaveState.REJECTED) Tool("✓", "C'est une vague", enabled = !busy) { setKind(sel, true) }

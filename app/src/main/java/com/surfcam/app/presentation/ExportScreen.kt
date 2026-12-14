@@ -81,7 +81,7 @@ private fun keyOf(i: Exporter.Item) = "${i.folder}/${i.name}"
  * On touche un fichier pour le sélectionner ; « Envoyer » les envoie un par un. Rien n'est supprimé du téléphone.
  */
 @Composable
-internal fun ExportDayScreen(exporter: Exporter, day: java.time.LocalDate, onClose: () -> Unit) {
+internal fun ExportDayScreen(exporter: Exporter, day: java.time.LocalDate, autoSend: Boolean = false, onClose: () -> Unit) {
     val context = LocalContext.current
     val view = LocalView.current
     val scope = rememberCoroutineScope()
@@ -187,6 +187,16 @@ internal fun ExportDayScreen(exporter: Exporter, day: java.time.LocalDate, onClo
             running = false
             load()
         }
+    }
+
+    // Depuis la revue : « Envoyer vers le Drive » sélectionne tout ce qui manque et lance l'envoi sans autre geste.
+    var autoDone by remember { mutableStateOf(false) }
+    LaunchedEffect(items, folderOk) {
+        val list = items ?: return@LaunchedEffect
+        if (!autoSend || autoDone || running) return@LaunchedEffect
+        autoDone = true
+        list.filter { tiles[keyOf(it)] != Tile.Sent && tiles[keyOf(it)] != Tile.Uploading }.forEach { selected[keyOf(it)] = true }
+        if (folderOk && selected.isNotEmpty()) send()
     }
 
     Dialog(onDismissRequest = { if (!running) onClose() }, properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false)) {

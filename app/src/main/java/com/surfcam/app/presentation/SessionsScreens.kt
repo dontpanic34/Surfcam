@@ -1,5 +1,6 @@
 package com.surfcam.app.presentation
 
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.rememberCoroutineScope
@@ -119,7 +120,8 @@ fun SessionsTab(ctx: S3Context, mediaAllowed: Boolean, onAskMedia: () -> Unit, o
         if (ctx.loaded && ctx.sessions.isNotEmpty() && shown.isEmpty()) item(key = "rien") {
             Text("Aucune session dans ce filtre.", color = SurfColors.Muted, modifier = Modifier.padding(vertical = 16.dp))
         }
-        items(shown, key = { it.startMs }) { s ->
+        // Clé unique même si deux sessions ont le même début (le crash « Key was already used »).
+        itemsIndexed(shown, key = { i, s -> "${s.startMs}·$i" }) { _, s ->
             if (s === shown.first() && filter == 0) SessionHero(ctx, s) else SessionRow(ctx, s)
         }
     }
