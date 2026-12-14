@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+
 package com.surfcam.app.presentation
 
 import android.content.Context
@@ -80,6 +82,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -239,7 +242,14 @@ fun ReviewStudioScreen(
     var message by remember { mutableStateOf<String?>(null) }
     var messageAt by remember { mutableLongStateOf(0L) }
     fun say(text: String) { message = text; messageAt = System.currentTimeMillis() }
-    var sheet by remember { mutableStateOf<String?>(null) } // "list", "share"
+    var sheet by remember { mutableStateOf<String?>(null) } // "share", "actions"
+    // Mosaïque (grille des vagues, comme une appli photo) ou frise ; choix gardé d'une session à l'autre.
+    var mosaicMode by remember { mutableStateOf(prefs.getBoolean("mosaique", true)) }
+    var mosaicFilter by remember { mutableIntStateOf(0) }
+    /** Vague jouée en boucle depuis la mosaïque (null : lecture normale). */
+    var loopName by remember { mutableStateOf<String?>(null) }
+    /** Boucle sur la vague touchée (sinon la lecture continue et la mosaïque suit). */
+    var loopOn by remember { mutableStateOf(prefs.getBoolean("boucle", false)) }
     var filmProgress by remember { mutableStateOf<Float?>(null) }
     var assembler by remember { mutableStateOf<SessionAssembler?>(null) }
     val day = remember(sessionStartMs) { java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.FRANCE).format(java.util.Date(sessionStartMs)) }
@@ -251,12 +261,18 @@ fun ReviewStudioScreen(
     val latestWaves = rememberUpdatedState(waves)
     val latestSel = rememberUpdatedState(sel)
     val latestPanel = rememberUpdatedState(panel)
+    val latestLoop = rememberUpdatedState(loopName)
     LaunchedEffect(player, prefix) {
         while (true) {
             val i = player.currentMediaItemIndex
             if (i in 0 until prefix.size - 1 && scrubTarget == null) positionMs = prefix[i] + player.currentPosition.coerceAtLeast(0)
             playing = player.isPlaying
             val s = latestSel.value
+            // Mosaïque : la vague touchée se rejoue en boucle (1 s avant le début, 1 s après la fin).
+            val loop = latestLoop.value?.let { n -> latestWaves.value.firstOrNull { it.entry.name == n } }
+            if (loop != null && playing && scrubTarget == null && (positionMs > loop.entry.endMs + 1_000 || positionMs < loop.entry.startMs - 3_000)) {
+                seek(loop.entry.startMs - 1_000)
+            }
             // La lecture a dépassé la vague sélectionnée : la sélection se ferme.
             if (s != null && playing && (positionMs > s.entry.endMs + 5_000 || positionMs < s.entry.startMs - 8_000)) { selected = null; panel = null }
             if (player.playbackParameters.speed != speed) player.setPlaybackSpeed(speed)
@@ -439,16 +455,28 @@ fun ReviewStudioScreen(
         }
     }
 
+    fun playLoop(w: SWave) {
+        selected = w.entry.name; panel = null; loopName = if (loopOn) w.entry.name else null
+        seek(w.entry.startMs - 1_000); player.play()
+    }
     val transport: @Composable () -> Unit = {
         Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-            Glyph("⏮", "Vague précédente") { waves.lastOrNull { it.entry.kind != IndexEntry.Kind.REJECTED && it.entry.startMs < positionMs - 2_500 }?.let { seek(it.entry.startMs) } }
+            Glyph("⏮", "Vague précédente") {
+                val loop = waves.firstOrNull { it.entry.name == loopName }
+                if (loop != null) { waves.sortedBy { it.entry.startMs }.lastOrNull { it.entry.startMs < loop.entry.startMs }?.let { playLoop(it) } }
+                else waves.lastOrNull { it.entry.kind != IndexEntry.Kind.REJECTED && it.entry.startMs < positionMs - 2_500 }?.let { seek(it.entry.startMs) }
+            }
             Box(
                 Modifier.size(52.dp).clip(CircleShape).background(SurfColors.Foam).clickable { if (player.isPlaying) player.pause() else player.play() },
                 contentAlignment = Alignment.Center,
             ) { Text(if (playing) "❚❚" else "▶", color = SurfColors.Night, fontSize = 20.sp, fontWeight = FontWeight.Bold) }
-            Glyph("⏭", "Vague suivante") { waves.firstOrNull { it.entry.kind != IndexEntry.Kind.REJECTED && it.entry.startMs > positionMs + 500 }?.let { seek(it.entry.startMs) } }
-            Glyph("−10", "Reculer de 10 s", small = true) { seek(positionMs - 10_000) }
-            Glyph("+10", "Avancer de 10 s", small = true) { seek(positionMs + 10_000) }
+            Glyph("⏭", "Vague suivante") {
+                val loop = waves.firstOrNull { it.entry.name == loopName }
+                if (loop != null) { waves.sortedBy { it.entry.startMs }.firstOrNull { it.entry.startMs > loop.entry.startMs }?.let { playLoop(it) } }
+                else waves.firstOrNull { it.entry.kind != IndexEntry.Kind.REJECTED && it.entry.startMs > positionMs + 500 }?.let { seek(it.entry.startMs) }
+            }
+            Glyph("−10", "Reculer de 10 s", small = true) { loopName = null; seek(positionMs - 10_000) }
+            Glyph("+10", "Avancer de 10 s", small = true) { loopName = null; seek(positionMs + 10_000) }
             // Vitesse, toujours visible.
             Row(Modifier.clip(RoundedCornerShape(9.dp)).background(SurfColors.Card).padding(2.dp)) {
                 listOf(1f, 2f, 4f).forEach { v ->
@@ -571,6 +599,103 @@ fun ReviewStudioScreen(
         }
     }
 
+    val modeSwitch: @Composable () -> Unit = {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp).clip(RoundedCornerShape(12.dp)).background(SurfColors.Card).padding(3.dp)) {
+            listOf(false to "Timeline", true to "Mosaïque").forEach { (m, label) ->
+                Text(
+                    label, color = if (mosaicMode == m) SurfColors.Night else SurfColors.Muted, fontWeight = FontWeight.Bold, fontSize = 14.sp,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    modifier = Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).background(if (mosaicMode == m) SurfColors.Foam else Color.Transparent)
+                        .clickable { mosaicMode = m; prefs.edit().putBoolean("mosaique", m).apply(); if (!m) loopName = null }.padding(vertical = 9.dp),
+                )
+            }
+        }
+    }
+    // Mosaïque : toutes les vagues de la session, rejetées comprises, en miniatures (cadre vert = vague, orange = rejetée,
+    // blanc = celle qui joue). Toucher : elle se joue en haut, en boucle. Appui long : c'est une vague / rejeter, qui, ajuster.
+    val mosaic: @Composable (Modifier) -> Unit = { mod ->
+        val ordered = waves.sortedBy { it.entry.startMs }
+        val rejectNo = ordered.filter { stateOf(it) == WaveState.REJECTED }.withIndex().associate { (i, w) -> w.entry.name to i + 1 }
+        val nKept = ordered.count { stateOf(it) != WaveState.REJECTED }
+        val nRej = ordered.size - nKept
+        val nWho = ordered.count { stateOf(it) != WaveState.REJECTED && surfers[it.entry.name] == null }
+        val shown = ordered.filter { w ->
+            val rej = stateOf(w) == WaveState.REJECTED
+            when (mosaicFilter) { 1 -> !rej; 2 -> rej; 3 -> !rej && surfers[w.entry.name] == null; else -> true }
+        }
+        // Vague sous la tête de lecture (rejetée ou non) : en surbrillance, et la grille défile toute seule jusqu'à elle,
+        // sauf juste après que l'utilisateur a fait défiler la grille lui-même.
+        val current = waves.lastOrNull { positionMs in (it.entry.startMs - 500)..(it.entry.endMs + 500) }?.entry?.name
+        val gridState = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
+        var gridTouch by remember { mutableLongStateOf(0L) }
+        LaunchedEffect(current, mosaicFilter, shown.size) {
+            val idx = shown.indexOfFirst { it.entry.name == current }
+            if (idx < 0 || System.currentTimeMillis() - gridTouch < 3_000) return@LaunchedEffect
+            val visible = gridState.layoutInfo.visibleItemsInfo
+            val fully = visible.filter { it.offset.y >= 0 && it.offset.y + it.size.height <= gridState.layoutInfo.viewportEndOffset }.map { it.index }
+            if (idx !in fully) gridState.animateScrollToItem(idx)
+        }
+        Column(mod) {
+            MiniMap(totalMs, positionMs, mpp, waves.map { Triple(it.entry.startMs, it.entry.endMs, colorOfState(stateOf(it))) }, emptyList()) { loopName = null; seek(it) }
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(if (loopOn) "↻ Boucle" else "→ Lecture continue", color = if (loopOn) SurfColors.Night else SurfColors.Foam, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.clip(RoundedCornerShape(18.dp)).background(if (loopOn) CKept else SurfColors.Card)
+                        .clickable { loopOn = !loopOn; prefs.edit().putBoolean("boucle", loopOn).apply(); loopName = if (loopOn) (current ?: selected) else null }.padding(horizontal = 12.dp, vertical = 9.dp))
+                listOf("Toutes · ${ordered.size}", "Vagues · $nKept", "Rejetées · $nRej", "À identifier · $nWho").forEachIndexed { i, label ->
+                    Text(label, color = if (mosaicFilter == i) SurfColors.Night else SurfColors.Foam, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.clip(RoundedCornerShape(18.dp)).background(if (mosaicFilter == i) SurfColors.Foam else SurfColors.Card)
+                            .clickable { mosaicFilter = i }.padding(horizontal = 12.dp, vertical = 9.dp))
+                }
+            }
+            if (data != null && shown.isEmpty()) Text(if (ordered.isEmpty()) "Aucune vague dans cette session. Passe en Timeline pour en ajouter." else "Rien dans ce filtre.", color = SurfColors.Muted, fontSize = 13.sp, modifier = Modifier.padding(16.dp))
+            androidx.compose.foundation.lazy.grid.LazyVerticalGrid(
+                columns = androidx.compose.foundation.lazy.grid.GridCells.Adaptive(if (landscape) 150.dp else 110.dp),
+                state = gridState,
+                modifier = Modifier.fillMaxSize().pointerInput(Unit) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                            gridTouch = System.currentTimeMillis()
+                        }
+                    }
+                },
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                items(shown.size, key = { i -> "m·" + shown[i].entry.name + "·" + shown[i].entry.startMs }) { i ->
+                    val w = shown[i]
+                    val st = stateOf(w)
+                    val rej = st == WaveState.REJECTED
+                    val who = surfers[w.entry.name]
+                    val playingThis = loopName == w.entry.name || (loopName == null && current == w.entry.name)
+                    val edge = if (playingThis) SurfColors.Foam else if (rej) CRej else CKept
+                    Box(
+                        Modifier.fillMaxWidth().aspectRatio(16f / 11f).clip(RoundedCornerShape(10.dp))
+                            .border(if (playingThis) 3.dp else 2.dp, edge, RoundedCornerShape(10.dp))
+                            .combinedClickable(onClick = { playLoop(w) }, onLongClick = { playLoop(w); sheet = "actions" }),
+                    ) {
+                        S3Thumb(library, w.video, Modifier.fillMaxSize().padding(2.dp).clip(RoundedCornerShape(8.dp)))
+                        Text(
+                            if (rej) "R${rejectNo[w.entry.name] ?: ""}" else "V${numberOf(w)}",
+                            color = SurfColors.Night, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold,
+                            modifier = Modifier.align(Alignment.TopStart).padding(5.dp).clip(RoundedCornerShape(6.dp)).background(if (rej) CRej else CKept).padding(horizontal = 5.dp, vertical = 1.dp),
+                        )
+                        if (playingThis) Box(Modifier.align(Alignment.TopEnd).padding(5.dp).size(18.dp).clip(CircleShape).background(SurfColors.Foam), contentAlignment = Alignment.Center) {
+                            Text(if (playing) "▶" else "❚❚", color = SurfColors.Night, fontSize = 9.sp)
+                        }
+                        Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(2.dp).background(Color(0xA8000000)).padding(horizontal = 5.dp, vertical = 2.dp)) {
+                            Text(
+                                who ?: if (rej) "Rejetée" else "Qui ?",
+                                color = who?.let { surferColor(it) } ?: if (rej) Color(0xFFFFD2A6) else Color(0xFFB9C6CC),
+                                fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            )
+                            Text("${clockOf(sessionStartMs + w.entry.startMs).take(5)} · ${durationLabel(w.entry.endMs - w.entry.startMs)}", color = Color(0xFFC9D3D8), fontSize = 9.sp, maxLines = 1)
+                        }
+                    }
+                }
+            }
+        }
+    }
     // Zone de relecture : la proposition R7 du moment, puis le bouton à maintenir pendant la vague.
     val relecture: @Composable ColumnScope.() -> Unit = {
         Text(
@@ -635,10 +760,49 @@ fun ReviewStudioScreen(
         }
     }
 
+    // Appui long sur une miniature : les actions de la vague, en panneau du bas.
+    val actionsSheet: @Composable () -> Unit = {
+        val w = sel
+        if (w != null) {
+            val rej = stateOf(w) == WaveState.REJECTED
+            Box(Modifier.fillMaxSize().background(Color(0x77000000)).clickable { sheet = null }) {
+                Column(
+                    Modifier.align(Alignment.BottomCenter).fillMaxWidth().clip(RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)).background(SurfColors.Deep)
+                        .clickable(enabled = false) {}.padding(horizontal = 18.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Box(Modifier.width(112.dp).aspectRatio(16f / 11f).clip(RoundedCornerShape(10.dp)).border(3.dp, if (rej) CRej else CKept, RoundedCornerShape(10.dp))) {
+                            S3Thumb(library, w.video, Modifier.fillMaxSize().padding(3.dp).clip(RoundedCornerShape(7.dp)))
+                        }
+                        Column(Modifier.weight(1f)) {
+                            Text((if (rej) "Rejetée" else "Vague ${numberOf(w)}") + " · " + clockOf(sessionStartMs + w.entry.startMs).take(5), color = SurfColors.Foam, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold)
+                            Text(durationLabel(w.entry.endMs - w.entry.startMs) + (if (rej) " · écartée par le détecteur" else surfers[w.entry.name]?.let { " · $it" } ?: ""), color = SurfColors.Muted, fontSize = 13.sp)
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("C'est une vague", color = SurfColors.Night, fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                            modifier = Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).background(CKept).clickable(enabled = !busy) { sheet = null; setKind(w, true) }.padding(vertical = 15.dp))
+                        Text(if (rej) "Reste rejetée" else "Pas une vague", color = Color(0xFFFFD2A6), fontSize = 15.sp, fontWeight = FontWeight.Bold, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                            modifier = Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).border(2.dp, CRej, RoundedCornerShape(12.dp)).clickable(enabled = !busy) { sheet = null; if (!rej) setKind(w, false) }.padding(vertical = 13.dp))
+                    }
+                    if (!rej) whoChips(w.entry.name)
+                    if (panel == "new") panels()
+                    Text("↔  Ajuster le début et la fin (timeline)", color = SurfColors.Foam, fontSize = 15.sp, fontWeight = FontWeight.Bold, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(SurfColors.Card).clickable {
+                            sheet = null; loopName = null; mosaicMode = false; prefs.edit().putBoolean("mosaique", false).apply()
+                            selected = w.entry.name; panel = "bounds"
+                            mpp = ((w.entry.endMs - w.entry.startMs + 2_000) / (0.6f * screenPx)).coerceIn(5f, totalMs / 200f + 1f)
+                            seek(w.entry.startMs - 1_000)
+                        }.padding(vertical = 14.dp))
+                }
+            }
+        } else LaunchedEffect(Unit) { sheet = null }
+    }
+
     val tools: @Composable () -> Unit = {
         Row(Modifier.fillMaxWidth().background(SurfColors.Deep).padding(horizontal = 4.dp, vertical = 6.dp), horizontalArrangement = Arrangement.SpaceAround, verticalAlignment = Alignment.CenterVertically) {
             if (sel == null) {
-                Tool("▦", "Vagues ${good.size}") { sheet = "list" }
                 Tool("↗", "Partager") { player.pause(); sheet = "share" }
             } else {
                 val st = stateOf(sel)
@@ -646,7 +810,7 @@ fun ReviewStudioScreen(
                 else Tool("✕", "Pas une vague", enabled = !busy) { setKind(sel, false) }
                 Tool("●", "Qui ?", on = panel == "who") { panel = if (panel == "who") null else "who" }
                 Tool("↗", "Partager", enabled = st != WaveState.REJECTED) { player.pause(); shareVideo(context, sel.video); log("PARTAGÉE · ${sel.entry.name}") }
-                Tool("⌄", "Fermer") { selected = null; panel = null }
+                Tool("⌄", "Fermer") { selected = null; panel = null; loopName = null }
             }
         }
     }
@@ -681,22 +845,29 @@ fun ReviewStudioScreen(
                         video(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(10.dp)))
                         Column(Modifier.width(320.dp).fillMaxHeight().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             transport()
-                            if (sel == null) relecture() else SelectedCard(sel, stateOf(sel), numberOf(sel), surfers[sel.entry.name], sessionStartMs, takeoffOf(sel))
+                            modeSwitch()
+                            if (!mosaicMode) { if (sel == null) relecture() else SelectedCard(sel, stateOf(sel), numberOf(sel), surfers[sel.entry.name], sessionStartMs, takeoffOf(sel)) }
                             panels()
                             tools()
                         }
                     }
-                    timeline()
+                    if (mosaicMode) mosaic(Modifier.fillMaxWidth().height(150.dp)) else timeline()
                 }
             } else {
                 Column(Modifier.fillMaxSize()) {
                     header()
                     video(Modifier.fillMaxWidth().aspectRatio(16f / 9f))
                     transport()
-                    timeline()
-                    Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (sel == null) relecture() else SelectedCard(sel, stateOf(sel), numberOf(sel), surfers[sel.entry.name], sessionStartMs, takeoffOf(sel))
-                        panels()
+                    modeSwitch()
+                    if (mosaicMode) {
+                        mosaic(Modifier.fillMaxWidth().weight(1f))
+                        if (sheet != "actions" && (panel == "who" || panel == "new")) Column(Modifier.padding(horizontal = 12.dp)) { panels() }
+                    } else {
+                        timeline()
+                        Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (sel == null) relecture() else SelectedCard(sel, stateOf(sel), numberOf(sel), surfers[sel.entry.name], sessionStartMs, takeoffOf(sel))
+                            panels()
+                        }
                     }
                     tools()
                 }
@@ -726,6 +897,7 @@ fun ReviewStudioScreen(
                 onSurferFilm = { n, list -> sheet = null; shareFilm(list.map { it.video }, n) },
                 onClose = { sheet = null },
             )
+            if (sheet == "actions") actionsSheet()
             if (sheet == "share") ShareStudioSheet(
                 good = good, surfers = surfers,
                 onSession = { sheet = null; shareFilm(good.map { it.video }, null) },
