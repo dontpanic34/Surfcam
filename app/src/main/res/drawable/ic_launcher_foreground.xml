@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Icône SurfCam 3 : sur fond turquoise, une vague qui déroule dans les coins d'un viseur, et le soleil. -->
+<!-- Icône de la version d'essai « vrai ×5 » : un gros « ×5 » dans les coins d'un viseur (au lieu de la vague de SurfCam 3),
+     pour la reconnaître même avec les icônes à thème d'Android, qui ne gardent que ce dessin. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
@@ -11,14 +12,14 @@
         android:strokeLineCap="round"
         android:pathData="M28,40 L28,32 L36,32 M72,32 L80,32 L80,40 M80,68 L80,76 L72,76 M36,76 L28,76 L28,68" />
     <path
-        android:fillColor="#0A151C"
-        android:pathData="M33,70 C36,57 45,45 58,44 C69,43 76,51 73,59 C70,66 61,66 59,60 C63,61 66,58 65,55 C63,50 55,50 50,56 C46,61 45,66 45,70 Z" />
+        android:strokeColor="#0A151C"
+        android:strokeWidth="5"
+        android:strokeLineCap="round"
+        android:pathData="M35,47 L48,60 M48,47 L35,60" />
     <path
         android:strokeColor="#0A151C"
-        android:strokeWidth="3"
+        android:strokeWidth="5.5"
         android:strokeLineCap="round"
-        android:pathData="M36,70 L72,70" />
-    <path
-        android:fillColor="#F1F4F5"
-        android:pathData="M71,36 A4,4 0 1,0 71,44 A4,4 0 1,0 71,36 Z" />
+        android:strokeLineJoin="round"
+        android:pathData="M74,39 L58,39 L56,52 C60,49.5 67,49.5 71,53.5 C75,58 73.5,67 65,68.5 C60.5,69.2 57,67.5 55,65" />
 </vector>
