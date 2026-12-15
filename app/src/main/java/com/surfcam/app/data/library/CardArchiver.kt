@@ -28,6 +28,29 @@ class CardArchiver(context: Context) {
 
     private fun folderPath(day: java.time.LocalDate, item: Exporter.Item) = "Movies/SurfCam/$day/${item.folder}"
 
+    // Dossiers de la carte déjà trouvés ou créés (chemin → document), pour ne pas les rechercher à chaque fichier : sur la carte
+    // du 15/12, une recherche ratée faisait recréer « SurfCam », refusé (« Failed to mkdir …/SurfCam (1) »).
+    private val folders = HashMap<String, Uri>()
+
+    private fun folder(path: String): Uri? {
+        folders[path]?.let { return it }
+        var dir = SafCard.folder(app, "") ?: return null
+        var sofar = ""
+        for (part in path.split('/').filter { it.isNotBlank() }) {
+            sofar = if (sofar.isEmpty()) part else "$sofar/$part"
+            folders[sofar]?.let { dir = it; continue }
+            val found = SafCard.child(app, dir, part) ?: try {
+                DocumentsContract.createDocument(resolver, dir, DocumentsContract.Document.MIME_TYPE_DIR, part)
+            } catch (_: Exception) { null }
+            // Création refusée : le dossier existe sans doute déjà (recherche ratée) ; on le recherche une seconde fois.
+                ?: run { Thread.sleep(300); SafCard.child(app, dir, part) }
+                ?: return null
+            dir = found
+            folders[sofar] = dir
+        }
+        return dir
+    }
+
     private fun sizeOf(uri: Uri): Long = try {
         resolver.query(uri, arrayOf(DocumentsContract.Document.COLUMN_SIZE), null, null, null)?.use { if (it.moveToFirst()) it.getLong(0) else -1L } ?: -1L
     } catch (_: Exception) { -1L }
@@ -50,7 +73,7 @@ class CardArchiver(context: Context) {
     fun copyOne(day: java.time.LocalDate, item: Exporter.Item, onBytes: (Long) -> Unit, cancelled: () -> Boolean): String? {
         return try {
             if (!SafCard.isReady(app)) return "carte absente ou non montée"
-            val dir = SafCard.folder(app, folderPath(day, item)) ?: return "dossier de la carte impossible à créer"
+            val dir = folder(folderPath(day, item)) ?: return "dossier de la carte impossible à créer"
             val existing = SafCard.child(app, dir, item.name)
             if (existing != null) {
                 if (!item.alwaysResend && item.size > 0 && sizeOf(existing) == item.size) { onBytes(item.size); return null }
@@ -89,7 +112,19 @@ class CardArchiver(context: Context) {
                     DocumentsContract.deleteDocument(resolver, target)
                     return "copie non conforme à l'original (réessaie)"
                 }
-                DocumentsContract.renameDocument(resolver, target, item.name) ?: return "renommage refusé par la carte"
+                val renamed = try { DocumentsContract.renameDocument(resolver, target, item.name) } catch (_: Exception) { null }
+                if (renamed == null) {
+                    // Un fichier du même nom existe déjà (copie précédente que la recherche n'avait pas vue) : s'il est
+                    // complet, on garde celui-là ; sinon on le remplace par la copie vérifiée.
+                    val other = SafCard.child(app, dir, item.name)
+                    if (other != null && item.size > 0 && sizeOf(other) == item.size) {
+                        DocumentsContract.deleteDocument(resolver, target)
+                    } else {
+                        other?.let { try { DocumentsContract.deleteDocument(resolver, it) } catch (_: Exception) { } }
+                        (try { DocumentsContract.renameDocument(resolver, target, item.name) } catch (_: Exception) { null })
+                            ?: return "renommage refusé par la carte"
+                    }
+                }
                 onBytes(item.size)
                 null
             } catch (e: Exception) {
