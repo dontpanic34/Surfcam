@@ -22,6 +22,11 @@ class OptionsStore(context: Context) {
         if (!prefs.getBoolean("testModeV1", false)) {
             prefs.edit().putBoolean("fullSession", true).putBoolean("testModeV1", true).apply()
         }
+        // Version d'essai « vrai ×5 » (décembre 2026, demande de l'utilisateur) : une seule fois, vrai ×5 et YOLO26s ; les deux se
+        // remettent comme avant dans les Réglages.
+        if (!prefs.getBoolean("trueFiveV1", false)) {
+            prefs.edit().putBoolean("trueFive", true).putString("detector", DetectorMode.PRECISE.name).putBoolean("trueFiveV1", true).apply()
+        }
         return SessionOptions(
             fullSession = prefs.getBoolean("fullSession", d.fullSession),
             storage = prefs.getString("storage", d.storage) ?: d.storage,
@@ -39,6 +44,7 @@ class OptionsStore(context: Context) {
             subject = Subject.EVERYONE,
             markerColor = null,
             detector = prefs.getString("detector", null)?.let { n -> DetectorMode.entries.firstOrNull { it.name == n } } ?: d.detector,
+            trueFive = prefs.getBoolean("trueFive", d.trueFive),
         )
     }
 
@@ -59,6 +65,7 @@ class OptionsStore(context: Context) {
             .putString("subject", o.subject.name)
             .putString("markerColor", o.markerColor?.name)
             .putString("detector", o.detector.name)
+            .putBoolean("trueFive", o.trueFive)
             .apply()
     }
 }

@@ -249,7 +249,7 @@ class RecordingEngine(private val context: Context) {
             context,
             "Options : ${options.qualityLabel} ${options.targetFps} i/s demandés téléobjectif ×5 optique · HDR 10 bits demandé=${options.hdr} · session complète=${options.fullSession} " +
                 "qui=${options.subject}/${options.markerColor ?: "-"} stockage=${options.storage} " +
-                "expo verrouillée=${options.lockExposure} LED=${options.ledBlink} · détecteur=${options.detector.title}",
+                "expo verrouillée=${options.lockExposure} LED=${options.ledBlink} · détecteur=${options.detector.title} · vrai ×5=${options.trueFive}",
         )
         learning.currentConfig().let { SessionLog.ev("réglages", "détection de vague : vitesse de départ ${it.startSpeed} longueurs de corps/s, arrêt sous ${it.stopSpeed}, part horizontale ≥ ${it.minHorizontalShare}, rapport h/l ≥ ${it.minStandingAspect}, durée minimale ${it.minRideUs / 1_000_000f} s, confiance ≥ ${it.minTriggerConfidence}") }
         Trail.mark("DEMARRAGE ${options.qualityLabel} ${options.targetFps} i/s téléobjectif")
@@ -374,6 +374,8 @@ class RecordingEngine(private val context: Context) {
         releaseCamera()
 
         val source = Camera2Source(context)
+        // Vrai ×5 : décidé avant la sonde, qui choisit l'objectif vers lequel l'aperçu bascule à ×5.
+        source.trueFive = OptionsStore(context).load().trueFive
         try {
             val probe = source.probe(30, lens)
             camera = source
@@ -657,7 +659,9 @@ class RecordingEngine(private val context: Context) {
         if (!wantsWide && desiredZoom < TELE_ZOOM - 0.05f) SessionLog.ev("objectif", "aperçu à ×%.1f : la session filme et détecte quand même au téléobjectif ×5".format(desiredZoom))
         // Base de l'appli : DOUBLE CAMÉRA. Le plan large (objectif principal, recadré au zoom choisi à l'aperçu) détecte ; le
         // téléobjectif ×5 filme en continu et le gimbal le pointe sur le surfeur repéré. Aucun changement d'objectif dans le film.
+        source.trueFive = options.trueFive
         var probe: CameraProbe = source.probe(maxFps, Lens.TELE, hd = !options.uhd, hdr = options.hdr, p720 = options.p720)
+        SessionLog.ev("objectif", if (options.trueFive) "VRAI ×5 (à l'essai) : tout le capteur du téléobjectif · champ ≈ %.1f°".format(FollowController.horizontalFovDeg(probe.focalPx1x, CaptureConfig.ANALYSIS_WIDTH)) else "téléobjectif recadré (« ×10 ») · champ ≈ %.1f°".format(FollowController.horizontalFovDeg(probe.focalPx1x, CaptureConfig.ANALYSIS_WIDTH)))
         val dual = wantsWide && options.allowDual && !probe.config.tenBit && probe.widePhysicalId != null &&
             probe.wideAnalysisSize != null && probe.wideFocalPx1x > 0f
         // Repli si le téléphone n'offre pas les deux objectifs ensemble : une seule caméra qui surveille au zoom choisi et passe

@@ -58,6 +58,12 @@ data class SessionOptions(
      * seulement s'il tournait aussi vite que l'ancien. Les deux autres choix servent à mesurer leur vitesse sur le téléphone.
      */
     val detector: DetectorMode = DetectorMode.LEGACY,
+    /**
+     * Vrai ×5 (à l'essai) : tout le capteur du téléobjectif (champ ≈ 18°) au lieu de son centre recadré (≈ 9°, un « ×10 »).
+     * Les surfeurs restent plus longtemps dans l'image, mais y sont deux fois plus petits : à utiliser avec YOLO26s (banc du
+     * 15/12/2026 à cette taille : YOLOv8n trouve 42 % des surfeurs, YOLO26s 71 %).
+     */
+    val trueFive: Boolean = false,
 ) {
     /** Débit vidéo visé (Mb/s), comme dans Camera2Source. */
     private val megabits: Int get() = when { p720 -> 16; uhd -> 80; else -> 70 }
@@ -97,12 +103,16 @@ enum class DetectorMode(val title: String, val detail: String, val watchAsset: S
         "Rapide seul", "YOLO11n tout le temps",
         com.surfcam.app.data.analysis.OnnxPersonDetector.FAST_ASSET, com.surfcam.app.data.analysis.OnnxPersonDetector.FAST_ASSET,
     ),
+    PRECISE(
+        "Précis seul", "YOLO26s tout le temps (pour le vrai ×5, où les surfeurs sont plus petits)",
+        com.surfcam.app.data.analysis.OnnxPersonDetector.PRECISE_ASSET, com.surfcam.app.data.analysis.OnnxPersonDetector.PRECISE_ASSET,
+    ),
     LEGACY(
         "Ancien (3.0)", "YOLOv8n, le modèle d'avant",
         com.surfcam.app.data.analysis.OnnxPersonDetector.LEGACY_ASSET, com.surfcam.app.data.analysis.OnnxPersonDetector.LEGACY_ASSET,
     ),
     ;
 
-    /** Mode suivant au toucher : deux modèles → rapide seul → ancien → deux modèles. */
+    /** Mode suivant au toucher, dans l'ordre de la liste, en boucle. */
     fun next(): DetectorMode = entries[(ordinal + 1) % entries.size]
 }

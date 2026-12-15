@@ -114,6 +114,10 @@ fun SettingsPage(
                         options.detector.detail + if (running) "" else " · touche pour changer",
                         trailing = if (running) "" else "›", enabled = !running,
                     ) { onOptionsChange(options.copy(detector = options.detector.next())) }
+                    S3Switch(
+                        "Vrai ×5 (à l'essai)", "Tout le téléobjectif (champ ≈ 18°) au lieu de son centre recadré (≈ 9°, « ×10 »). Avec le détecteur « Précis seul »",
+                        options.trueFive, enabled = !running,
+                    ) { onOptionsChange(options.copy(trueFive = it)) }
                     S3Switch("Écran noir après 1 min", "Économise la batterie ; touche l'écran pour le rallumer", options.sleepScreen) { onOptionsChange(options.copy(sleepScreen = it)) }
                     S3Switch("Flash clignotant", "Pour voir de l'eau que ça filme", options.ledBlink) { onOptionsChange(options.copy(ledBlink = it)) }
                     S3Switch("Témoin large", "Filme tout le pic en même temps · ≈ 3,6 Go/h", options.wideWitness, enabled = !running) { onOptionsChange(options.copy(wideWitness = it)) }
