@@ -52,8 +52,12 @@ data class SessionOptions(
     val p720: Boolean = false,
     /** Filmer en 4K (2160p, 30 i/s). Sans effet si [p720]. 720p et 1080p filment en 60 i/s quand le téléphone le permet. */
     val uhd: Boolean = false,
-    /** Modèle(s) de détection : deux modèles (précis pour guetter, rapide pendant la vague) par défaut. */
-    val detector: DetectorMode = DetectorMode.DUO,
+    /**
+     * Modèle(s) de détection. Par défaut l'ancien (YOLOv8n) : au banc du 15/12/2026 (session du 14/12 rejouée, 24 vraies
+     * vagues), « deux modèles » en retrouve 16 et « rapide seul » 17, contre 18 pour l'ancien. YOLO26s en trouverait 20, mais
+     * seulement s'il tournait aussi vite que l'ancien. Les deux autres choix servent à mesurer leur vitesse sur le téléphone.
+     */
+    val detector: DetectorMode = DetectorMode.LEGACY,
 ) {
     /** Débit vidéo visé (Mb/s), comme dans Camera2Source. */
     private val megabits: Int get() = when { p720 -> 16; uhd -> 80; else -> 70 }
