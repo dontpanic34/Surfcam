@@ -678,6 +678,17 @@ fun ReviewStudioScreen(
                             .combinedClickable(onClick = { playLoop(w) }, onLongClick = { playLoop(w); sheet = "actions" }),
                     ) {
                         S3Thumb(library, w.video, Modifier.fillMaxSize().padding(2.dp).clip(RoundedCornerShape(8.dp)))
+                        // Avancement dans la vague en cours de lecture : la partie déjà vue s'éclaircit (fondu) de gauche à droite,
+                        // avec un fin trait au bord, pour savoir quand mettre pause et valider.
+                        if (playingThis) {
+                            val span = (w.entry.endMs - w.entry.startMs).coerceAtLeast(1L)
+                            val frac = ((positionMs - w.entry.startMs).toFloat() / span).coerceIn(0f, 1f)
+                            if (frac > 0f) Box(
+                                Modifier.fillMaxHeight().fillMaxWidth(frac).padding(2.dp)
+                                    .background(androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(Color(0x14FFFFFF), Color(0x66FFFFFF)))),
+                            )
+                            Box(Modifier.align(Alignment.TopStart).padding(2.dp).fillMaxWidth(frac).height(4.dp).background(SurfColors.Foam))
+                        }
                         Text(
                             if (rej) "R${rejectNo[w.entry.name] ?: ""}" else "V${numberOf(w)}",
                             color = SurfColors.Night, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold,
