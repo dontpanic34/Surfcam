@@ -215,32 +215,29 @@ class VideoLibrary(context: Context) {
     private fun listSaf(label: String): List<LibraryVideo> {
         val tree = SafCard.treeUri(appContext) ?: return emptyList()
         val out = ArrayList<LibraryVideo>()
-        for (path in listOf("Movies/SurfCam", "Movies/SurfCam/Rejets")) {
-            val dir = SafCard.existingFolder(appContext, path) ?: continue
+        val cols = arrayOf(
+            DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+            DocumentsContract.Document.COLUMN_LAST_MODIFIED, DocumentsContract.Document.COLUMN_SIZE, DocumentsContract.Document.COLUMN_MIME_TYPE,
+        )
+        // Movies/SurfCam et tous ses sous-dossiers (un dossier par jour et par famille : Movies/SurfCam/2026-12-14/Vagues…).
+        fun walk(dir: Uri, depth: Int) {
             val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, DocumentsContract.getDocumentId(dir))
-            val cols = arrayOf(
-                DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME,
-                DocumentsContract.Document.COLUMN_LAST_MODIFIED, DocumentsContract.Document.COLUMN_SIZE, DocumentsContract.Document.COLUMN_MIME_TYPE,
-            )
             try {
                 resolver.query(children, cols, null, null, null)?.use { c ->
                     while (c.moveToNext()) {
                         val name = c.getString(1) ?: continue
-                        // Seulement les vidéos terminées (un « .part » est une copie en cours, effacée si elle échoue).
-                        if (!name.endsWith(".mp4") || c.getString(4) == DocumentsContract.Document.MIME_TYPE_DIR) continue
                         val docId = c.getString(0)
+                        if (c.getString(4) == DocumentsContract.Document.MIME_TYPE_DIR) {
+                            if (depth < 3) walk(DocumentsContract.buildDocumentUriUsingTree(tree, docId), depth + 1)
+                            continue
+                        }
+                        // Seulement les vidéos terminées (un « .part » est une copie en cours, effacée si elle échoue).
+                        if (!name.endsWith(".mp4")) continue
                         val uri = DocumentsContract.buildDocumentUriUsingTree(tree, docId)
                         val size = c.getLong(3)
                         out += LibraryVideo(
-                            id = docId.hashCode().toLong(),
-                            volume = SafCard.VOLUME,
-                            volumeLabel = label,
-                            uri = uri,
-                            name = name,
-                            modifiedMs = c.getLong(2),
-                            durationMs = durationOf(uri, size),
-                            sizeBytes = size,
-                            pending = false,
+                            id = docId.hashCode().toLong(), volume = SafCard.VOLUME, volumeLabel = label, uri = uri, name = name,
+                            modifiedMs = c.getLong(2), durationMs = durationOf(uri, size), sizeBytes = size, pending = false,
                         )
                     }
                 }
@@ -248,6 +245,7 @@ class VideoLibrary(context: Context) {
                 // Carte retirée pendant la lecture : elle réapparaîtra au prochain passage.
             }
         }
+        walk(SafCard.existingFolder(appContext, "Movies/SurfCam") ?: return emptyList(), 0)
         return out
     }
 
