@@ -174,10 +174,18 @@ fun GimbalCard() {
         var recenter by remember { mutableStateOf(prefs.getBoolean("recentrage", true)) }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Column(Modifier.weight(1f)) {
-                Text("Recentrer et balayer", color = SurfColors.Foam, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                Text("Entre deux vagues : personne au centre depuis 20 s mais des surfeurs sur les côtés → le gimbal se décale vers eux. Personne en vue depuis 20 s → balayage au ×5 autour du pic, arrêt sur le premier surfeur vu (25° au plus du pic).", color = SurfColors.Muted, fontSize = 11.sp)
+                Text("Recentrer sur les surfeurs", color = SurfColors.Foam, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                Text("Entre deux vagues, si personne n'est au centre depuis 20 s mais que des surfeurs sont sur les côtés, le gimbal se décale vers eux (25° au plus du pic).", color = SurfColors.Muted, fontSize = 11.sp)
             }
             androidx.compose.material3.Switch(checked = recenter, onCheckedChange = { recenter = it; prefs.edit().putBoolean("recentrage", it).apply() })
+        }
+        var sweepOn by remember { mutableStateOf(prefs.getBoolean("balayage", false)) }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(Modifier.weight(1f)) {
+                Text("Essai : balayage au ×5", color = SurfColors.Foam, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                Text("Personne en vue depuis 20 s → tour de la zone autour du pic. Coupé par défaut : le 15/12 il a balayé un quart d'heure sans rien trouver.", color = SurfColors.Muted, fontSize = 11.sp)
+            }
+            androidx.compose.material3.Switch(checked = sweepOn, onCheckedChange = { sweepOn = it; prefs.edit().putBoolean("balayage", it).apply() })
         }
         Text("Vitesse du suivi", color = SurfColors.Foam, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {

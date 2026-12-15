@@ -90,6 +90,8 @@ data class DirectorConfig(
      * chaque côté. Au premier surfeur vu, il s'arrête et se recentre sur lui ; sinon il revient au pic.
      */
     val sweepAfterUs: Long = 20_000_000,
+    /** Balayage activé. Coupé par défaut depuis la session du 15/12/2026 : il a balayé ~15 min sans rien trouver au lieu de filmer le pic. */
+    val sweep: Boolean = false,
 )
 
 /** Ce que le pilote demande à l'appli pour cette image. */
@@ -283,7 +285,7 @@ class Director(
                     centreEmptySinceUs = Long.MIN_VALUE
                 }
                 nobodySinceUs = Long.MIN_VALUE
-            } else {
+            } else if (config.sweep) {
                 if (nobodySinceUs == Long.MIN_VALUE) nobodySinceUs = now
                 if (sweepIndex < 0 && now - nobodySinceUs >= config.sweepAfterUs) { sweepIndex = 0; sweepPosSinceUs = now }
                 if (sweepIndex >= 0) {

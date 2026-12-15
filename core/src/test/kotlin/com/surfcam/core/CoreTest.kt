@@ -206,7 +206,7 @@ class CoreTest {
     fun sweepsAtX5WhenNobodyIsSeenThenStopsOnTheFirstSurfer() {
         // Personne en vue pendant 20 s : balayage autour du pic. Un surfeur apparaît : arrêt et recentrage sur lui.
         val cam = CameraModel(1280, 720, 9.0)
-        val director = com.surfcam.core.director.Director(com.surfcam.core.director.Subject.EVERYONE, 0.0)
+        val director = com.surfcam.core.director.Director(com.surfcam.core.director.Subject.EVERYONE, 0.0, com.surfcam.core.director.DirectorConfig(sweep = true))
         val tracker = Tracker()
         val aims = mutableListOf<Double>()
         for (i in 0..56) { // 28 s sans personne
