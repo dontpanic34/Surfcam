@@ -22,7 +22,7 @@
         android:name=".SurfCamApp"
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
-        android:label="SurfCam 3"
+        android:label="SurfCam ×5"
         android:theme="@android:style/Theme.Material.NoActionBar">
 
         <activity

@@ -14,8 +14,9 @@ object SurfColors {
     val Deep = Color(0xFF111F28)
     val Card = Color(0xFF172630)
     val Line = Color(0xFF243746)
-    val Aqua = Color(0xFF55D6B2)
-    val OnAqua = Color(0xFF05231C)
+    // Version d'essai « vrai ×5 » : couleur d'accent violette (au lieu de l'aqua) pour la reconnaître d'un coup d'œil.
+    val Aqua = Color(0xFFC792FF)
+    val OnAqua = Color(0xFF240A3A)
     val Foam = Color(0xFFF1F4F5)
     val Muted = Color(0xFF8FA3AF)
     val Ok = Color(0xFF46D39A)
