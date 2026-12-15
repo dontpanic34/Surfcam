@@ -72,6 +72,7 @@ class CardArchiver(context: Context) {
     /** Copie un fichier. Rend null si c'est fait et vérifié (ou déjà sur la carte), sinon la raison en clair. */
     fun copyOne(day: java.time.LocalDate, item: Exporter.Item, onBytes: (Long) -> Unit, cancelled: () -> Boolean): String? {
         return try {
+            if (SafCard.isPhoneFolder(app)) return "le dossier choisi est sur le téléphone, pas sur la carte"
             if (!SafCard.isReady(app)) return "carte absente ou non montée"
             val dir = folder(folderPath(day, item)) ?: return "dossier de la carte impossible à créer"
             val existing = SafCard.child(app, dir, item.name)
@@ -87,7 +88,8 @@ class CardArchiver(context: Context) {
             try {
                 val md = MessageDigest.getInstance("SHA-256")
                 var copied = 0L
-                val input = item.open() ?: run { DocumentsContract.deleteDocument(resolver, target); return "fichier introuvable sur le téléphone" }
+                val input = (try { item.open() } catch (_: java.io.FileNotFoundException) { null })
+                    ?: run { DocumentsContract.deleteDocument(resolver, target); return ABSENT }
                 input.use { src ->
                     (resolver.openOutputStream(target, "w") ?: return "écriture refusée par la carte").use { out ->
                         val buf = ByteArray(1024 * 1024)
@@ -137,6 +139,11 @@ class CardArchiver(context: Context) {
         }
     }
 
+    companion object {
+        /** Le fichier n'est plus sur le téléphone (déjà déplacé ou supprimé) : rien à copier, ce n'est pas une erreur. */
+        const val ABSENT = "absent du téléphone"
+    }
+
     class FreeResult(val deleted: Int, val freedBytes: Long, val needConsent: List<Uri>, val failed: Int)
 
     /** Vidéos du téléphone dont la copie complète est sur la carte (les rapports et journaux ne sont jamais proposés). */
@@ -148,6 +155,8 @@ class CardArchiver(context: Context) {
     /** Supprime du téléphone ces vidéos (déjà vérifiées sur la carte). Une vidéo d'une autre installation demande l'accord d'Android. */
     fun freeUp(list: List<Exporter.Item>): FreeResult {
         var deleted = 0; var freed = 0L; var failed = 0
+        // Garde-fou : jamais de suppression si le « dossier de la carte » est en fait sur le téléphone.
+        if (SafCard.isPhoneFolder(app)) return FreeResult(0, 0, emptyList(), list.size)
         val consent = ArrayList<Uri>()
         for (item in list) {
             val uri = item.uri ?: continue

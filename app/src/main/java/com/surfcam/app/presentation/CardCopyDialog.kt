@@ -88,7 +88,7 @@ internal fun CardCopyDialog(initialDay: java.time.LocalDate? = null, onClose: ()
     }
     fun start() {
         scope.launch {
-            ready = withContext(Dispatchers.IO) { SafCard.isReady(context) }
+            ready = withContext(Dispatchers.IO) { SafCard.isReady(context) && !SafCard.isPhoneFolder(context) }
             free = withContext(Dispatchers.IO) { SafCard.freeBytes(context) }
             if (ready == true && initialDay == null && day == null) dayList = withContext(Dispatchers.IO) { archiver.days() }
             day?.let { loadDay(it) }
@@ -125,7 +125,7 @@ internal fun CardCopyDialog(initialDay: java.time.LocalDate? = null, onClose: ()
                 currentName = item.name; currentBytes = 0L
                 val err = withContext(Dispatchers.IO) { archiver.copyOne(d, item, { b -> currentBytes = b }, { stop }) }
                 if (err == "arrêté") break
-                if (err != null) {
+                if (err != null && err != CardArchiver.ABSENT) {
                     failed += "${item.name} : $err"
                     // Carte absente ou pleine : inutile d'insister sur les suivants.
                     if (err.contains("carte")) break
@@ -155,7 +155,11 @@ internal fun CardCopyDialog(initialDay: java.time.LocalDate? = null, onClose: ()
                 when {
                     ready == null -> Text("Recherche de la carte…")
                     ready == false -> {
-                        Text(if (SafCard.treeUri(context) == null) "Aucune carte choisie pour l'instant." else "La carte n'est pas branchée ou pas lisible. Branche le hub avec la carte, puis réessaie.")
+                        Text(when {
+                            SafCard.treeUri(context) == null -> "Aucune carte choisie pour l'instant."
+                            SafCard.isPhoneFolder(context) -> "Le dossier choisi est dans la mémoire du TÉLÉPHONE, pas sur la carte : une copie là ne libérerait rien. Choisis la carte (son nom ressemble à « 3738-6161 », pas « Pixel » ni « primary »)."
+                            else -> "La carte n'est pas branchée ou pas lisible. Branche le hub avec la carte, puis réessaie."
+                        })
                         Text("Pour la choisir : touche la carte dans le sélecteur, puis « Utiliser ce dossier ».", color = SurfColors.Muted, fontSize = 13.sp)
                     }
                     d == null -> {

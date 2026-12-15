@@ -26,6 +26,11 @@ object SafCard {
         StorageDiag.log("CARTE USB : dossier choisi $tree")
     }
 
+    /** Vrai si le dossier choisi est dans la mémoire du TÉLÉPHONE (« primary ») et non sur la carte : il ne doit pas servir de carte. */
+    fun isPhoneFolder(c: Context): Boolean = try {
+        treeUri(c)?.let { DocumentsContract.getTreeDocumentId(it).startsWith("primary") } ?: false
+    } catch (_: Exception) { false }
+
     fun hasPermission(c: Context): Boolean {
         val tree = treeUri(c) ?: return false
         return c.contentResolver.persistedUriPermissions.any { it.uri == tree && it.isWritePermission }
@@ -33,7 +38,7 @@ object SafCard {
 
     /** Vrai si la carte est branchée et lisible (dossier racine accessible). */
     fun isReady(c: Context): Boolean {
-        if (!hasPermission(c)) return false
+        if (!hasPermission(c) || isPhoneFolder(c)) return false
         val root = rootDoc(c) ?: return false
         return try {
             c.contentResolver.query(root, arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID), null, null, null)?.use { it.moveToFirst() } == true
