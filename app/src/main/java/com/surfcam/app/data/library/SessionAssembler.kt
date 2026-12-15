@@ -83,10 +83,22 @@ class SessionAssembler(private val context: Context) {
                 var doneBytes = 0L
                 val buffer = ByteBuffer.allocate(BUFFER_BYTES)
                 val info = MediaCodec.BufferInfo()
+                val skipped = ArrayList<String>()
                 for (part in parts) {
                     val extractor = MediaExtractor()
                     try {
-                        extractor.setDataSource(context, part.uri, null)
+                        // Ouverture par descripteur de fichier (marche aussi pour la carte USB), sinon par l'adresse ; un clip
+                        // illisible ou parti du téléphone est sauté au lieu d'interrompre tout le film.
+                        val opened = try {
+                            context.contentResolver.openFileDescriptor(part.uri, "r")?.use { pfd -> extractor.setDataSource(pfd.fileDescriptor) } != null
+                        } catch (_: Exception) {
+                            try { extractor.setDataSource(context, part.uri, null); true } catch (_: Exception) { false }
+                        }
+                        if (!opened || extractor.trackCount == 0) {
+                            skipped += part.name
+                            com.surfcam.app.data.engine.SessionLog.ev("film", "clip illisible sauté : ${part.name}")
+                            continue
+                        }
                         val videoTrack = (0 until extractor.trackCount).firstOrNull {
                             extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("video/") == true
                         } ?: return "Pas d'image dans un morceau"
@@ -130,6 +142,7 @@ class SessionAssembler(private val context: Context) {
                         extractor.release()
                     }
                 }
+                if (!muxerStarted) return "Aucun clip lisible (${skipped.size} sauté(s)) : vérifie qu'ils sont encore sur le téléphone ou que la carte est branchée"
                 muxer!!.stop()
                 muxerStarted = false
             }
