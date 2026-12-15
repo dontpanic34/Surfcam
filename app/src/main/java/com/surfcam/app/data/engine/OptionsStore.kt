@@ -38,6 +38,7 @@ class OptionsStore(context: Context) {
             // Le manchon est abandonné : l'appli filme tout le monde, et l'on désigne ses vagues après la session.
             subject = Subject.EVERYONE,
             markerColor = null,
+            detector = prefs.getString("detector", null)?.let { n -> DetectorMode.entries.firstOrNull { it.name == n } } ?: d.detector,
         )
     }
 
@@ -57,6 +58,7 @@ class OptionsStore(context: Context) {
             .putBoolean("tryDual", o.tryDual)
             .putString("subject", o.subject.name)
             .putString("markerColor", o.markerColor?.name)
+            .putString("detector", o.detector.name)
             .apply()
     }
 }

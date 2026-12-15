@@ -20,6 +20,8 @@ class EnergyMeter(
     private val context: Context,
     private val clipActive: () -> Boolean,
     private val analysisIntervalMs: () -> Long,
+    /** Modèle de détection en cours (« YOLO26s »…), pour comparer le courant selon le modèle. */
+    private val modelInUse: () -> String = { "" },
 ) {
 
     /** Mis à jour par l'écran de film : vrai quand l'écran est volontairement noirci pendant la session. */
@@ -39,7 +41,7 @@ class EnergyMeter(
         }
     }
 
-    private data class Sample(val tMs: Long, val mA: Int, val plugged: Boolean, val screenOn: Boolean, val clip: Boolean, val analysisMs: Long)
+    private data class Sample(val tMs: Long, val mA: Int, val plugged: Boolean, val screenOn: Boolean, val clip: Boolean, val analysisMs: Long, val model: String = "")
 
     private val samples = ArrayList<Sample>()
     private var startCpu: Map<String, Long> = emptyMap()
@@ -70,7 +72,7 @@ class EnergyMeter(
         val plugged = (intent?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0) != 0
         val pm = context.getSystemService(PowerManager::class.java)
         val screenOn = pm.isInteractive && !screenDark
-        return Sample(SystemClock.elapsedRealtime(), kotlin.math.abs(micro) / 1000, plugged, screenOn, clipActive(), analysisIntervalMs())
+        return Sample(SystemClock.elapsedRealtime(), kotlin.math.abs(micro) / 1000, plugged, screenOn, clipActive(), analysisIntervalMs(), modelInUse())
     }
 
     /** Temps processeur cumulé (ms) de chaque poste, d'après /proc/self/task/<fil>/stat. */
@@ -126,6 +128,9 @@ class EnergyMeter(
         line("Clip en cours", clipOn, clipOff, "sans clip")?.let(sb::append) ?: sb.append("  Clips : pas assez de temps avec et sans clip pour comparer\n")
         val fast = use.filter { it.analysisMs in 1..150 }; val slow = use.filter { it.analysisMs > 150 }
         line("Détection rapide", fast, slow, "détection lente")?.let(sb::append)
+        // Selon le modèle en cours. Avec deux modèles, le rapide tourne pendant les clips : son chiffre inclut aussi leur coût.
+        val byModel = use.filter { it.model.isNotEmpty() }.groupBy { it.model }.filterValues { it.size >= 3 }
+        if (byModel.isNotEmpty()) sb.append("  Modèle en cours : " + byModel.entries.sortedByDescending { it.value.size }.joinToString(" · ") { (m, l) -> "$m ${"%.0f".format(l.map { it.mA }.average())} mA (${l.size * 2} s)" } + "\n")
 
         // Temps processeur par poste pendant la session.
         val cpu = endCpu.mapValues { (k, v) -> (v - (startCpu[k] ?: 0L)).coerceAtLeast(0) }.filterValues { it > 0 }

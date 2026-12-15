@@ -47,6 +47,8 @@ data class AnalysisSnapshot(
     val blobCount: Int = 0,
     /** Plus grande vitesse, en longueurs de corps par seconde, d'une personne déjà vue à l'image précédente (0 si tout le monde est immobile). */
     val maxSpeedBodyPerSec: Float = 0f,
+    /** Modèle qui a analysé cette image (« YOLO26s »…). */
+    val model: String = "",
 )
 
 /**
@@ -67,6 +69,8 @@ class AnalysisPipeline(
      * reçue est déjà l'image d'analyse.
      */
     private val wideSource: Pair<android.util.Size, Float>? = null,
+    /** Modèle(s) de détection : un seul, ou un précis pour guetter et un rapide pendant les vagues. */
+    private val detectorMode: com.surfcam.app.data.engine.DetectorMode = com.surfcam.app.data.engine.DetectorMode.LEGACY,
 ) {
     interface Listener {
         fun onClipAction(action: ClipAction)
@@ -159,8 +163,28 @@ class AnalysisPipeline(
         postRollUs = CaptureConfig.POST_ROLL_SEC * 1_000_000L,
     )
 
+    /** Modèle de guet (le précis en mode « deux modèles ») : cherche les départs. */
     @Volatile
     private var detector: OnnxPersonDetector? = null
+
+    /** Modèle de vague (le rapide) : utilisé tant qu'un clip est ouvert. Le même objet que [detector] avec un seul modèle. */
+    @Volatile
+    private var rideDetector: OnnxPersonDetector? = null
+
+    /** Modèle de la dernière image analysée, pour le compteur d'énergie et le rapport ; vide avant la première image. */
+    @Volatile
+    var currentModel: String = ""
+        private set
+
+    // Garde de vitesse (fil d'analyse seulement) : si le modèle de guet est trop lent sur ce téléphone, le rapide le remplace
+    // pendant WATCH_RETRY_MS, puis on réessaie. Une image toutes les deux secondes ferait rater des départs.
+    private val watchTimesMs = ArrayDeque<Long>()
+    private var watchBlockedUntilMs = 0L
+    private var lastModel: OnnxPersonDetector? = null
+
+    // Bilan de la session par modèle : nombre d'images et temps du modèle seul (ms), pour le rapport de fin.
+    private val modelTimes = HashMap<String, ArrayList<Int>>()
+    private val modelTimesLock = Any()
 
     @Volatile
     private var released = false
@@ -226,6 +250,9 @@ class AnalysisPipeline(
             readerThread.quitSafely()
         }
         inferenceHandler.post {
+            val ride = rideDetector
+            rideDetector = null
+            if (ride !== detector) ride?.close()
             detector?.close()
             detector = null
             inferenceThread.quitSafely()
@@ -233,11 +260,85 @@ class AnalysisPipeline(
     }
 
     private fun loadModel() {
-        try {
-            detector = OnnxPersonDetector(context)
-            listener.onStatus(null)
+        val mode = detectorMode
+        var problem: Throwable? = null
+        fun open(asset: String): OnnxPersonDetector? = try {
+            OnnxPersonDetector(context, asset)
         } catch (t: Throwable) {
-            listener.onStatus("Détection indisponible : ${t.message ?: t.javaClass.simpleName}")
+            problem = t
+            com.surfcam.app.data.engine.SessionLog.ev("détecteur", "${OnnxPersonDetector.labelOf(asset)} ne s'ouvre pas (${t.javaClass.simpleName} ${t.message ?: ""})")
+            null
+        }
+        // Repli : si le modèle choisi ne s'ouvre pas, celui de SurfCam 3.0 prend sa place (la session ne doit jamais rester aveugle).
+        val watch = open(mode.watchAsset) ?: if (mode.watchAsset != OnnxPersonDetector.LEGACY_ASSET) open(OnnxPersonDetector.LEGACY_ASSET) else null
+        if (watch == null) {
+            listener.onStatus("Détection indisponible : ${problem?.message ?: problem?.javaClass?.simpleName ?: "?"}")
+            return
+        }
+        // Sans le modèle rapide, celui de guet fait tout : on ne perd que de la cadence pendant les vagues.
+        val ride = if (mode.rideAsset == watch.modelAsset) watch else open(mode.rideAsset) ?: watch
+        rideDetector = ride
+        detector = watch
+        com.surfcam.app.data.engine.SessionLog.ev(
+            "détecteur",
+            if (ride === watch) "${mode.title} : ${watch.label} tout le temps" else "${mode.title} : ${watch.label} pour guetter, ${ride.label} pendant les vagues",
+        )
+        listOf(watch, ride).distinct().forEach { d ->
+            com.surfcam.app.data.engine.SessionLog.ev("détecteur", OnnxPersonDetector.choiceReport(context, d.modelAsset) ?: "${d.label} sur le processeur (pas chronométré)")
+        }
+        listener.onStatus(null)
+    }
+
+    /**
+     * Le modèle de cette image : le rapide tant qu'un clip est ouvert (la vague est validée, le suivi veut de la cadence), le
+     * précis sinon (il guette les départs ; le clip garde de toute façon les secondes d'avant). Chaque changement est noté.
+     */
+    private fun pickModel(timestampUs: Long): OnnxPersonDetector? {
+        val watch = detector ?: return null
+        val ride = rideDetector ?: watch
+        val filming = brain?.clips?.isRecording ?: planner.isRecording
+        val slowWatch = SystemClock.elapsedRealtime() < watchBlockedUntilMs
+        val model = if (filming || slowWatch) ride else watch
+        if (model !== lastModel) {
+            if (lastModel != null) {
+                val why = when {
+                    model === ride && filming -> "vague en cours"
+                    model === ride -> "garde de vitesse"
+                    else -> "retour au guet"
+                }
+                val text = "${model.label} ($why)"
+                com.surfcam.app.data.engine.SessionLog.ev("détecteur", text)
+                journal?.let { w -> synchronized(w) { com.surfcam.core.journal.FrameJournal.writeEvent(w, timestampUs, "detecteur", text) } }
+            }
+            lastModel = model
+        }
+        return model
+    }
+
+    /** Après chaque image du modèle de guet : s'il est durablement trop lent, le rapide le remplace un moment (et c'est écrit). */
+    private fun watchSpeedGuard(model: OnnxPersonDetector, modelMs: Long, timestampUs: Long) {
+        val ride = rideDetector ?: return
+        if (model !== detector || ride === model) return
+        watchTimesMs.addLast(modelMs)
+        while (watchTimesMs.size > WATCH_WINDOW) watchTimesMs.removeFirst()
+        if (watchTimesMs.size < WATCH_WINDOW) return
+        val median = watchTimesMs.sorted()[WATCH_WINDOW / 2]
+        if (median > WATCH_MAX_MS) {
+            watchBlockedUntilMs = SystemClock.elapsedRealtime() + WATCH_RETRY_MS
+            watchTimesMs.clear()
+            val text = "garde de vitesse : ${model.label} met $median ms par image (médiane de $WATCH_WINDOW, limite $WATCH_MAX_MS ms) → ${ride.label} pendant ${WATCH_RETRY_MS / 60_000} min"
+            com.surfcam.app.data.engine.SessionLog.ev("détecteur", text)
+            journal?.let { w -> synchronized(w) { com.surfcam.core.journal.FrameJournal.writeEvent(w, timestampUs, "detecteur", text) } }
+        }
+    }
+
+    /** Bilan de la session par modèle (images analysées, temps du modèle seul), pour le rapport ; null si rien n'a tourné. */
+    fun modelSummary(): String? = synchronized(modelTimesLock) {
+        if (modelTimes.isEmpty()) return null
+        modelTimes.entries.sortedByDescending { it.value.size }.joinToString(" · ") { (label, times) ->
+            val sorted = times.sorted()
+            fun pct(p: Double) = sorted[((sorted.size - 1) * p).toInt()]
+            "$label : ${sorted.size} images, ${pct(0.5)} ms par image (médiane ; 9 sur 10 sous ${pct(0.9)} ms)"
         }
     }
 
@@ -277,13 +378,20 @@ class AnalysisPipeline(
     /** Fil d'analyse : modèle, suivi, détection de vague, clips. Libère le tenseur à la fin. */
     private fun analyse(timestampUs: Long, receivedUs: Long = 0L, convertedUs: Long = 0L) {
         try {
-            val model = detector ?: return
+            val model = pickModel(timestampUs) ?: return
             val started = SystemClock.elapsedRealtime()
             val inferStartUs = com.surfcam.app.data.engine.Diag.nowUs()
             var inferEndUs = 0L
             val detections = try {
                 val found = model.detect(input, letterbox, timestampUs)
                 inferEndUs = com.surfcam.app.data.engine.Diag.nowUs()
+                val modelMs = SystemClock.elapsedRealtime() - started
+                currentModel = model.label
+                synchronized(modelTimesLock) {
+                    val list = modelTimes.getOrPut(model.label) { ArrayList() }
+                    if (list.size < MAX_TIMES) list += modelMs.toInt()
+                }
+                watchSpeedGuard(model, modelMs, timestampUs)
                 val marker = markerColor
                 if (marker == null) found else found.map {
                     val (hits, total) = converter.markerPixels(it.box, marker)
@@ -298,7 +406,7 @@ class AnalysisPipeline(
             if (frames % THUMBNAIL_EVERY == 1) thumbnail = makeThumbnail()
             val b = brain
             if (b != null) {
-                analyseWithBrain(b, detections, timestampUs, started)
+                analyseWithBrain(b, detections, timestampUs, started, model.label)
                 diagFrame(model, timestampUs, receivedUs, convertedUs, inferStartUs, inferEndUs, detections.size)
                 return
             }
@@ -371,6 +479,7 @@ class AnalysisPipeline(
                     blobY = blob?.second ?: -1f,
                     blobCount = blob?.third ?: 0,
                     maxSpeedBodyPerSec = maxSpeed,
+                    model = model.label,
                 ),
             )
         } catch (t: Throwable) {
@@ -381,7 +490,7 @@ class AnalysisPipeline(
     }
 
     /** Chemin du nouveau cerveau : repère fixe (cap à l'heure de l'image), pisteur, détection du surf, pilote. */
-    private fun analyseWithBrain(b: com.surfcam.core.SurfBrain, detections: List<com.surfcam.app.domain.tracking.Detection>, timestampUs: Long, startedMs: Long) {
+    private fun analyseWithBrain(b: com.surfcam.core.SurfBrain, detections: List<com.surfcam.app.domain.tracking.Detection>, timestampUs: Long, startedMs: Long, modelLabel: String) {
         val (hfov, zoom) = opticsProvider?.invoke() ?: return
         // Cap momentanément indisponible : on garde le dernier cap connu plutôt que 0, qui ferait sauter toutes les pistes.
         val heading = headingAt?.invoke(timestampUs) ?: lastKnownHeading
@@ -465,6 +574,7 @@ class AnalysisPipeline(
                 blobY = blob?.second ?: -1f,
                 blobCount = blob?.third ?: 0,
                 maxSpeedBodyPerSec = out.tracks.filter { it.isVisibleAt(timestampUs) }.maxOfOrNull { it.speedBodyPerSec.toFloat() } ?: 0f,
+                model = modelLabel,
             ),
         )
     }
@@ -576,5 +686,13 @@ class AnalysisPipeline(
         const val WIDTH = CaptureConfig.ANALYSIS_WIDTH
         const val HEIGHT = CaptureConfig.ANALYSIS_HEIGHT
         const val MIN_INTERVAL_US = CaptureConfig.ANALYSIS_INTERVAL_MS * 1_000L
+
+        /** Garde de vitesse : médiane sur WATCH_WINDOW images du modèle de guet au-delà de laquelle le rapide le remplace. */
+        const val WATCH_WINDOW = 15
+        const val WATCH_MAX_MS = 1_400L
+        const val WATCH_RETRY_MS = 5 * 60_000L
+
+        /** Temps gardés par modèle pour le bilan (largement plus qu'une session de deux heures). */
+        const val MAX_TIMES = 20_000
     }
 }

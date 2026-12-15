@@ -10,14 +10,19 @@ import com.surfcam.app.domain.tracking.Detection
 import java.nio.FloatBuffer
 
 /**
- * YOLOv8 nano exporté en ONNX (entrée 1280×736), exécuté sur le téléphone avec ONNX Runtime.
+ * Un modèle YOLO exporté en ONNX (entrée 1280×736, sortie 84 × 19 320 : celle de YOLOv8, YOLO11 et YOLO26 exportés sans tête
+ * « bout à bout »), exécuté sur le téléphone avec ONNX Runtime. [modelAsset] choisit le fichier : YOLOv8n (celui de SurfCam 3.0,
+ * par défaut), YOLO11n (rapide) ou YOLO26s (précis).
  *
  * Le modèle peut tourner de trois façons : sur le processeur (comme avant), sur le processeur avec la bibliothèque XNNPACK, ou
  * sur les accélérateurs du téléphone (NNAPI : puce graphique ou puce IA). Au premier lancement, les trois sont chronométrées sur
  * la même image d'essai ; la plus rapide dont le résultat concorde avec celui du processeur est gardée pour les fois suivantes.
  * Le choix et les temps mesurés sont écrits dans le rapport de session.
  */
-class OnnxPersonDetector(context: Context) : AutoCloseable {
+class OnnxPersonDetector(context: Context, val modelAsset: String = LEGACY_ASSET) : AutoCloseable {
+
+    /** Nom court du modèle, pour le rapport (« YOLO26s »…). */
+    val label: String = labelOf(modelAsset)
 
     private val environment = OrtEnvironment.getEnvironment()
     private val session: OrtSession
@@ -28,22 +33,27 @@ class OnnxPersonDetector(context: Context) : AutoCloseable {
     val lastWeak: List<Detection> get() = decoder.lastWeak
     private val output = FloatArray(OUTPUT_ROWS * ANCHORS)
 
+    // Choix mémorisé, rapport d'essai et marque « essai en cours » : propres à chaque modèle (un nouveau modèle est rechronométré).
+    private val keyBackend = backendKey(modelAsset)
+    private val keyReport = reportKey(modelAsset)
+    private val keyTrying = tryingKey(modelAsset)
+
     init {
-        val model = context.assets.open(MODEL_ASSET).use { it.readBytes() }
+        val model = context.assets.open(modelAsset).use { it.readBytes() }
         val prefs = context.applicationContext.getSharedPreferences("detecteur", Context.MODE_PRIVATE)
         var chosen: OrtSession? = null
         // Garde-fou : si l'appli s'est arrêtée net pendant l'essai d'un accélérateur (plantage qu'on ne peut pas rattraper), une
         // marque est restée. On ne réessaie plus jamais cet accélérateur : retour définitif au processeur.
-        prefs.getString(KEY_TRYING, null)?.let { crashed ->
-            prefs.edit().remove(KEY_TRYING).putString(KEY_BACKEND, CPU).putString(KEY_REPORT, "$crashed a fait planter l'appli pendant son essai : écarté, modèle sur le processeur").commit()
+        prefs.getString(keyTrying, null)?.let { crashed ->
+            prefs.edit().remove(keyTrying).putString(keyBackend, CPU).putString(keyReport, "$crashed a fait planter l'appli pendant son essai : écarté, modèle sur le processeur").commit()
         }
-        val saved = prefs.getString(KEY_BACKEND, null)
+        val saved = prefs.getString(keyBackend, null)
         if (saved != null && saved != CPU) {
             // Choix déjà fait lors d'un lancement précédent : on l'ouvre directement, sans rechronométrer.
-            prefs.edit().putString(KEY_TRYING, saved).commit()
+            prefs.edit().putString(keyTrying, saved).commit()
             chosen = try { environment.createSession(model, optionsFor(saved)) } catch (_: Throwable) { null }
-            prefs.edit().remove(KEY_TRYING).commit()
-            if (chosen == null) prefs.edit().putString(KEY_BACKEND, CPU).putString(KEY_REPORT, "$saved ne s'ouvre plus : retour au processeur").apply()
+            prefs.edit().remove(keyTrying).commit()
+            if (chosen == null) prefs.edit().putString(keyBackend, CPU).putString(keyReport, "$saved ne s'ouvre plus : retour au processeur").apply()
         }
         if (chosen == null && saved == null) chosen = benchmark(model, prefs)
         session = chosen ?: environment.createSession(model, optionsFor(CPU))
@@ -91,7 +101,7 @@ class OnnxPersonDetector(context: Context) : AutoCloseable {
         var bestMs = cpuMs
         for (backend in listOf(XNNPACK, NNAPI)) {
             var s: OrtSession? = null
-            prefs.edit().putString(KEY_TRYING, backend).commit()
+            prefs.edit().putString(keyTrying, backend).commit()
             try {
                 s = environment.createSession(model, optionsFor(backend))
                 val out = FloatArray(OUTPUT_ROWS * ANCHORS)
@@ -117,10 +127,10 @@ class OnnxPersonDetector(context: Context) : AutoCloseable {
                 notes += "$backend indisponible (${t.javaClass.simpleName})"
             } finally {
                 s?.close()
-                prefs.edit().remove(KEY_TRYING).commit()
+                prefs.edit().remove(keyTrying).commit()
             }
         }
-        prefs.edit().putString(KEY_BACKEND, bestName).putString(KEY_REPORT, "essai du modèle : ${notes.joinToString(" · ")} → retenu : $bestName ($bestMs ms par image)").apply()
+        prefs.edit().putString(keyBackend, bestName).putString(keyReport, "essai de $label : ${notes.joinToString(" · ")} → retenu : $bestName ($bestMs ms par image)").apply()
         return bestSession
     }
 
@@ -141,7 +151,15 @@ class OnnxPersonDetector(context: Context) : AutoCloseable {
     }
 
     companion object {
-        const val MODEL_ASSET = "yolov8n_736x1280.onnx"
+        /** YOLOv8n : le modèle de SurfCam 3.0. */
+        const val LEGACY_ASSET = "yolov8n_736x1280.onnx"
+
+        /** YOLO11n : à peine plus rapide que YOLOv8n, et trouve plus de surfeurs lointains (banc du 15/12/2026 : 78 % contre 63 %). */
+        const val FAST_ASSET = "yolo11n_736x1280.onnx"
+
+        /** YOLO26s : environ 1,5 fois plus lent que YOLOv8n, mais trouve 90 % des surfeurs lointains (même banc). */
+        const val PRECISE_ASSET = "yolo26s_736x1280.onnx"
+
         const val MODEL_WIDTH = 1280
         const val MODEL_HEIGHT = 736
 
@@ -153,14 +171,17 @@ class OnnxPersonDetector(context: Context) : AutoCloseable {
         private const val XNNPACK = "XNNPACK"
         private const val NNAPI = "accélérateur NNAPI"
 
-        // Le nom change avec le modèle : un nouveau modèle sera rechronométré.
-        private const val KEY_BACKEND = "moteur_$MODEL_ASSET"
-        private const val KEY_REPORT = "essai_$MODEL_ASSET"
-        private const val KEY_TRYING = "essai_en_cours"
+        // Le nom change avec le modèle : un nouveau modèle sera rechronométré. YOLOv8n garde ses clés de SurfCam 3.0.
+        private fun backendKey(asset: String) = "moteur_$asset"
+        private fun reportKey(asset: String) = "essai_$asset"
+        private fun tryingKey(asset: String) = if (asset == LEGACY_ASSET) "essai_en_cours" else "essai_en_cours_$asset"
+
+        /** « yolo26s_736x1280.onnx » → « YOLO26s ». */
+        fun labelOf(asset: String): String = asset.substringBefore('_').replace("yolo", "YOLO")
 
         /** Ce qui a été mesuré et retenu pour faire tourner le modèle, pour le rapport de session ; null avant le premier essai. */
-        fun choiceReport(context: Context): String? =
-            context.applicationContext.getSharedPreferences("detecteur", Context.MODE_PRIVATE).getString(KEY_REPORT, null)
+        fun choiceReport(context: Context, asset: String = LEGACY_ASSET): String? =
+            context.applicationContext.getSharedPreferences("detecteur", Context.MODE_PRIVATE).getString(reportKey(asset), null)
 
         /** Oublie le choix : le prochain lancement rechronomètre tout (à faire après une mise à jour du téléphone, par exemple). */
         fun forgetChoice(context: Context) {

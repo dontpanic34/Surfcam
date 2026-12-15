@@ -249,7 +249,7 @@ class RecordingEngine(private val context: Context) {
             context,
             "Options : ${options.qualityLabel} ${options.targetFps} i/s demandés téléobjectif ×5 optique · HDR 10 bits demandé=${options.hdr} · session complète=${options.fullSession} " +
                 "qui=${options.subject}/${options.markerColor ?: "-"} stockage=${options.storage} " +
-                "expo verrouillée=${options.lockExposure} LED=${options.ledBlink}",
+                "expo verrouillée=${options.lockExposure} LED=${options.ledBlink} · détecteur=${options.detector.title}",
         )
         learning.currentConfig().let { SessionLog.ev("réglages", "détection de vague : vitesse de départ ${it.startSpeed} longueurs de corps/s, arrêt sous ${it.stopSpeed}, part horizontale ≥ ${it.minHorizontalShare}, rapport h/l ≥ ${it.minStandingAspect}, durée minimale ${it.minRideUs / 1_000_000f} s, confiance ≥ ${it.minTriggerConfidence}") }
         Trail.mark("DEMARRAGE ${options.qualityLabel} ${options.targetFps} i/s téléobjectif")
@@ -312,7 +312,7 @@ class RecordingEngine(private val context: Context) {
             camera = source
             beginBatteryLog()
             // Mesure batterie : jamais bloquante. Si elle échoue, on filme quand même, sans rapport batterie.
-            energy = try { EnergyMeter(context, { _state.value.clipActive }, { activeIntervalMs }).also { it.start() } } catch (e: Throwable) {
+            energy = try { EnergyMeter(context, { _state.value.clipActive }, { activeIntervalMs }, { analysis?.currentModel ?: "" }).also { it.start() } } catch (e: Throwable) {
                 SessionLog.ev("ERREUR", "mesure batterie désactivée : ${e.message}"); null
             }
             if (options.storage != StorageTarget.PHONE) com.surfcam.app.data.storage.StorageDiag.monitor(context, options.storage, 90)
@@ -345,6 +345,7 @@ class RecordingEngine(private val context: Context) {
         if (_state.value.phase == Phase.IDLE || _state.value.phase == Phase.PREVIEW) return
         stopSafetyChecks()
         val detectionSummary = try { analysis?.narrator?.summary() } catch (_: Throwable) { null }
+        val modelSummary = try { analysis?.modelSummary() } catch (_: Throwable) { null }
         unregisterThermalListener()
         releaseCamera()
         teardownPipeline()
@@ -354,6 +355,7 @@ class RecordingEngine(private val context: Context) {
         energy?.let { m -> try { SessionLog.ev("batterie", "\n" + m.stopAndReport()) } catch (e: Throwable) { SessionLog.ev("ERREUR", "rapport batterie impossible : ${e.message}") } }
         energy = null
         detectionSummary?.let { SessionLog.ev("détection", it) }
+        modelSummary?.let { SessionLog.ev("détecteur", "bilan : $it") }
         val summary = buildSummary() + (batteryLine?.let { "\n$it" } ?: "")
         Trail.mark("FIN")
         SessionLog.ev("bilan", summary.replace("\n", " | "))
@@ -377,6 +379,8 @@ class RecordingEngine(private val context: Context) {
             camera = source
             // Le modèle tourne aussi pendant l'aperçu : il sert à estimer la distance du surfeur et le zoom conseillé.
             analysis?.release()
+            // Mêmes modèles que la session : le tout premier aperçu chronomètre chacun (une seule fois, à faire à la maison).
+            val previewOptions = OptionsStore(context).load()
             val previewPipeline = AnalysisPipeline(context, object : AnalysisPipeline.Listener {
                 override fun onClipAction(action: ClipAction) = Unit
                 override fun onSnapshot(snapshot: AnalysisSnapshot) {
@@ -386,8 +390,8 @@ class RecordingEngine(private val context: Context) {
                 override fun onReceived(count: Int) = Unit
                 override fun newestEncodedPtsUs(): Long? = null
                 override fun onRide(stats: RideStats) = Unit
-            })
-            previewPipeline.markerColor = OptionsStore(context).load().markerColor
+            }, detectorMode = previewOptions.detector)
+            previewPipeline.markerColor = previewOptions.markerColor
             analysis = previewPipeline
             val previewMax = minOf(probe.maxZoom, PREVIEW_MAX_ZOOM)
             val zoom = desiredZoom.coerceIn(probe.minZoom, previewMax)
@@ -786,7 +790,7 @@ class RecordingEngine(private val context: Context) {
                     _state.update { it.copy(followNote = note, followTargetId = cmd.targetTrackId ?: -1) }
                 }
             }
-        }, learning.currentConfig(), config.tenBit, if (dual) probe.wideAnalysisSize!! to watch else null)
+        }, learning.currentConfig(), config.tenBit, if (dual) probe.wideAnalysisSize!! to watch else null, options.detector)
         pipeline?.markerColor = options.markerColor
         pipeline?.onlyMarked = options.subject == Subject.ME && options.markerColor != null
         onlyMarkedFollow = options.subject == Subject.ME && options.markerColor != null
@@ -912,7 +916,6 @@ class RecordingEngine(private val context: Context) {
             _state.update { it.copy(gimbalStatus = null, followEnabled = false) }
         }
         setupBrain(options)
-        SessionLog.ev("détecteur", com.surfcam.app.data.analysis.OnnxPersonDetector.choiceReport(context) ?: "modèle sur le processeur (pas encore chronométré)")
         context.getSharedPreferences("gimbal", Context.MODE_PRIVATE).let { gp ->
             val at = gp.getLong("lastLevelingAt", 0L)
             val text = gp.getString("lastLeveling", null)
@@ -1225,7 +1228,7 @@ class RecordingEngine(private val context: Context) {
             val timing = if (snapshot.timestampUs > 0 && ageMs in 0..5000) "âge de l'image à la décision ${ageMs}ms (capture→fin d'inférence)" else "horloge de capture non comparable (ts=${snapshot.timestampUs}µs)"
             SessionLog.ev(
                 "image",
-                "n=${snapshot.frames} personnes=${snapshot.personsInFrame} conf=%.2f inférence ${snapshot.inferenceMs}ms · $timing · retenus: ${boxes.ifEmpty { "aucun" }} · cible=#${f?.targetId ?: -1} · cap commandé %+.1f° · gyroscope %+.1f° (%+.1f °/s) · zoom ×%.1f".format(snapshot.bestConfidence, f?.yawCmdDeg ?: 0f, f?.gyroYawDeg ?: 0f, f?.gyroRateDegPerSec ?: 0f, st.zoom),
+                "n=${snapshot.frames} personnes=${snapshot.personsInFrame} conf=%.2f inférence ${snapshot.inferenceMs}ms (${snapshot.model.ifEmpty { "?" }}) · $timing · retenus: ${boxes.ifEmpty { "aucun" }} · cible=#${f?.targetId ?: -1} · cap commandé %+.1f° · gyroscope %+.1f° (%+.1f °/s) · zoom ×%.1f".format(snapshot.bestConfidence, f?.yawCmdDeg ?: 0f, f?.gyroYawDeg ?: 0f, f?.gyroRateDegPerSec ?: 0f, st.zoom),
             )
         }
         if (now - lastTickLogMs >= 10_000) {

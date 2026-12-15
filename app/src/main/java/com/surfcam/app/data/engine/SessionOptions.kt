@@ -52,6 +52,8 @@ data class SessionOptions(
     val p720: Boolean = false,
     /** Filmer en 4K (2160p, 30 i/s). Sans effet si [p720]. 720p et 1080p filment en 60 i/s quand le téléphone le permet. */
     val uhd: Boolean = false,
+    /** Modèle(s) de détection : deux modèles (précis pour guetter, rapide pendant la vague) par défaut. */
+    val detector: DetectorMode = DetectorMode.DUO,
 ) {
     /** Débit vidéo visé (Mb/s), comme dans Camera2Source. */
     private val megabits: Int get() = when { p720 -> 16; uhd -> 80; else -> 70 }
@@ -76,3 +78,27 @@ data class SessionOptions(
 }
 
 enum class Subject { EVERYONE, ME }
+
+/**
+ * Quels modèles cherchent les surfeurs. Banc du 15/12/2026 (80 images du 14/12, surfeurs au loin en « ×5 ») : YOLOv8n en trouve
+ * 63 %, YOLO11n 78 %, YOLO26s 90 % ; YOLO26s demande environ 1,5 fois plus de calcul que YOLOv8n, YOLO11n un peu moins.
+ */
+enum class DetectorMode(val title: String, val detail: String, val watchAsset: String, val rideAsset: String) {
+    /** Le précis guette les départs (le clip garde de toute façon les 5 s d'avant), le rapide suit la vague. */
+    DUO(
+        "Deux modèles", "YOLO26s (précis) guette les départs, YOLO11n (rapide) suit la vague",
+        com.surfcam.app.data.analysis.OnnxPersonDetector.PRECISE_ASSET, com.surfcam.app.data.analysis.OnnxPersonDetector.FAST_ASSET,
+    ),
+    FAST(
+        "Rapide seul", "YOLO11n tout le temps",
+        com.surfcam.app.data.analysis.OnnxPersonDetector.FAST_ASSET, com.surfcam.app.data.analysis.OnnxPersonDetector.FAST_ASSET,
+    ),
+    LEGACY(
+        "Ancien (3.0)", "YOLOv8n, le modèle d'avant",
+        com.surfcam.app.data.analysis.OnnxPersonDetector.LEGACY_ASSET, com.surfcam.app.data.analysis.OnnxPersonDetector.LEGACY_ASSET,
+    ),
+    ;
+
+    /** Mode suivant au toucher : deux modèles → rapide seul → ancien → deux modèles. */
+    fun next(): DetectorMode = entries[(ordinal + 1) % entries.size]
+}
