@@ -84,6 +84,12 @@ data class DirectorConfig(
     /** « Centre » de l'image : la bande du milieu, cette fraction de la largeur (0,3 = de 35 % à 65 %). */
     val recenterCentreFraction: Double = 0.3,
     val recenterMaxDeg: Double = 25.0,
+    /**
+     * Balayage au ×5 (avec le recentrage) : personne de visible depuis [sweepAfterUs] → le gimbal fait le tour de la zone
+     * autour du pic, par pas de [searchStepFraction] du champ, [searchDwellUs] à chaque arrêt, jusqu'à [recenterMaxDeg] de
+     * chaque côté. Au premier surfeur vu, il s'arrête et se recentre sur lui ; sinon il revient au pic.
+     */
+    val sweepAfterUs: Long = 20_000_000,
 )
 
 /** Ce que le pilote demande à l'appli pour cette image. */
@@ -137,6 +143,10 @@ class Director(
     /** Recentrage sur le groupe : depuis quand le centre est vide (µs), et la direction visée à la place du pic. */
     private var centreEmptySinceUs = Long.MIN_VALUE
     private var groupDeg: Double? = null
+    /** Balayage : depuis quand personne n'est visible, arrêt en cours (-1 : pas de balayage) et depuis quand on y est. */
+    private var nobodySinceUs = Long.MIN_VALUE
+    private var sweepIndex = -1
+    private var sweepPosSinceUs = 0L
 
     // Recherche
     private var searchIndex = 0
@@ -229,6 +239,8 @@ class Director(
         }
         if (ridingId != null) {
             centreEmptySinceUs = Long.MIN_VALUE
+            nobodySinceUs = Long.MIN_VALUE
+            sweepIndex = -1
             // Une vague part : on suit le surfeur (au ×5 en zoom dynamique, au zoom en cours sinon).
             val t = tracks.firstOrNull { it.id == ridingId }
             if (t != null) {
@@ -261,6 +273,34 @@ class Director(
         if (config.recenterOnGroup && !zoomLocked) {
             val hfov = filmHfov(frame)
             val visible = tracks.filter { it.isVisibleAt(now) }
+            // Balayage au ×5 : personne en vue depuis un moment.
+            if (visible.isNotEmpty()) {
+                if (sweepIndex >= 0) {
+                    // Trouvé pendant le balayage : on se recentre sur ce qu'on voit, et le balayage s'arrête.
+                    groupDeg = visible.map { it.azimuthDeg }.sorted().let { it[it.size / 2] }
+                        .coerceIn(peak.peakDeg - config.recenterMaxDeg, peak.peakDeg + config.recenterMaxDeg)
+                    sweepIndex = -1
+                    centreEmptySinceUs = Long.MIN_VALUE
+                }
+                nobodySinceUs = Long.MIN_VALUE
+            } else {
+                if (nobodySinceUs == Long.MIN_VALUE) nobodySinceUs = now
+                if (sweepIndex < 0 && now - nobodySinceUs >= config.sweepAfterUs) { sweepIndex = 0; sweepPosSinceUs = now }
+                if (sweepIndex >= 0) {
+                    val stepDeg = config.searchStepFraction * hfov
+                    val n = (config.recenterMaxDeg / stepDeg).toInt().coerceAtLeast(1)
+                    // Arrêts : 1 à gauche, 1 à droite, 2 à gauche, 2 à droite… autour du pic.
+                    val stops = (1..n).flatMap { listOf(-it * stepDeg, it * stepDeg) }
+                    if (now - sweepPosSinceUs >= config.searchDwellUs) { sweepIndex++; sweepPosSinceUs = now }
+                    if (sweepIndex >= stops.size) {
+                        // Tour complet sans personne : retour au pic, nouvel essai plus tard.
+                        sweepIndex = -1; nobodySinceUs = now; groupDeg = null
+                    } else {
+                        val deg = peak.peakDeg + stops[sweepIndex]
+                        return aimAt(now, heading, deg, 0.0, hfov, GimbalStyle.REPOSITION, null, "balayage ×5 : personne en vue, arrêt ${sweepIndex + 1}/${stops.size} (%+.0f° du pic)".format(stops[sweepIndex]))
+                    }
+                }
+            }
             val inCentre = visible.any { abs(it.azimuthDeg - heading) < config.recenterCentreFraction * hfov / 2 }
             when {
                 inCentre || visible.isEmpty() -> centreEmptySinceUs = Long.MIN_VALUE

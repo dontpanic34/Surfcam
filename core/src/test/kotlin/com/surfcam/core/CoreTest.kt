@@ -203,6 +203,31 @@ class CoreTest {
     }
 
     @Test
+    fun sweepsAtX5WhenNobodyIsSeenThenStopsOnTheFirstSurfer() {
+        // Personne en vue pendant 20 s : balayage autour du pic. Un surfeur apparaît : arrêt et recentrage sur lui.
+        val cam = CameraModel(1280, 720, 9.0)
+        val director = com.surfcam.core.director.Director(com.surfcam.core.director.Subject.EVERYONE, 0.0)
+        val tracker = Tracker()
+        val aims = mutableListOf<Double>()
+        for (i in 0..56) { // 28 s sans personne
+            val t = i * 500_000L
+            val f = Frame(t, 0.0, 0.0, cam, 5.0, emptyList())
+            aims += director.onFrame(f, tracker.update(WorldProjection.observeAll(f), t), 0.0, null, false).aimDeg
+        }
+        assertEquals(0.0, aims[30], 1e-6) // à 15 s : encore au pic
+        assertTrue(aims.drop(41).any { it < -3.0 } && aims.drop(41).any { it > 3.0 }) // après 20 s : à gauche puis à droite
+        // Un surfeur apparaît à 2° à droite (cap réel 0) : le balayage s'arrête et on vise vers lui.
+        val x = cam.xForAzimuthOffset(2.0)
+        var aim = 0.0
+        for (i in 57..60) {
+            val t = i * 500_000L
+            val f = Frame(t, 0.0, 0.0, cam, 5.0, listOf(Detection(Box(x - 6, 350.0, x + 6, 370.0), 0.7)))
+            aim = director.onFrame(f, tracker.update(WorldProjection.observeAll(f), t), 0.0, null, false).aimDeg
+        }
+        assertEquals(2.0, aim, 0.5)
+    }
+
+    @Test
     fun dualCameraAimsTheTeleAtACandidateSeenOnlyInTheWideShot() {
         // Double caméra : plan large de 20° qui détecte, téléobjectif de 9° qui filme. Un départ possible à 4° du centre est bien
         // dans le plan large, mais au bord du champ filmé : le pilote doit tourner vers lui. Sans le champ du téléobjectif, il

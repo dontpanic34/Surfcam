@@ -174,8 +174,8 @@ fun GimbalCard() {
         var recenter by remember { mutableStateOf(prefs.getBoolean("recentrage", true)) }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Column(Modifier.weight(1f)) {
-                Text("Recentrer sur les surfeurs", color = SurfColors.Foam, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                Text("Entre deux vagues, si personne n'est au centre depuis 20 s mais que des surfeurs sont sur les côtés, le gimbal se décale vers eux (25° au plus du pic).", color = SurfColors.Muted, fontSize = 11.sp)
+                Text("Recentrer et balayer", color = SurfColors.Foam, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                Text("Entre deux vagues : personne au centre depuis 20 s mais des surfeurs sur les côtés → le gimbal se décale vers eux. Personne en vue depuis 20 s → balayage au ×5 autour du pic, arrêt sur le premier surfeur vu (25° au plus du pic).", color = SurfColors.Muted, fontSize = 11.sp)
             }
             androidx.compose.material3.Switch(checked = recenter, onCheckedChange = { recenter = it; prefs.edit().putBoolean("recentrage", it).apply() })
         }
