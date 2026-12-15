@@ -1485,7 +1485,7 @@ class RecordingEngine(private val context: Context) {
         val subject = if (options.subject == Subject.ME && options.markerColor != null) com.surfcam.core.director.Subject.ME else com.surfcam.core.director.Subject.EVERYONE
         val brain = com.surfcam.core.SurfBrain(
             subject, 0.0,
-            directorConfig = com.surfcam.core.director.DirectorConfig(searchZoom = (watchZoom ?: TELE_ZOOM).toDouble()),
+            directorConfig = com.surfcam.core.director.DirectorConfig(searchZoom = (watchZoom ?: TELE_ZOOM).toDouble(), recenterOnGroup = context.getSharedPreferences("gimbal", Context.MODE_PRIVATE).getBoolean("recentrage", true)),
         )
         // Zone du pic tracée avant de lancer : le cap 0 du cerveau est l'axe de la caméra au démarrage, le même qu'à l'aperçu.
         val zone = _peakZone.value

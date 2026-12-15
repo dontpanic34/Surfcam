@@ -73,6 +73,17 @@ data class DirectorConfig(
      * cible invisible depuis ce délai n'est plus extrapolée : la caméra reste où elle l'a vue pour la dernière fois.
      */
     val rideHoldAfterUs: Long = 400_000,
+    /**
+     * Recentrage sur le groupe (mode tout le monde, attente au pic) : quand personne n'est au centre de l'image depuis
+     * [recenterAfterUs] alors que des surfeurs sont visibles sur les côtés, le gimbal vise le milieu de ce groupe au lieu du
+     * pic, à au plus [recenterMaxDeg] du pic. Sessions du 14/12/2026 : ~40 % du temps sans personne au centre, des surfeurs
+     * toujours visibles sur les côtés.
+     */
+    val recenterOnGroup: Boolean = true,
+    val recenterAfterUs: Long = 20_000_000,
+    /** « Centre » de l'image : la bande du milieu, cette fraction de la largeur (0,3 = de 35 % à 65 %). */
+    val recenterCentreFraction: Double = 0.3,
+    val recenterMaxDeg: Double = 25.0,
 )
 
 /** Ce que le pilote demande à l'appli pour cette image. */
@@ -123,6 +134,9 @@ class Director(
     /** Zoom dynamique (surveillance plus large que le suivi) : on resserre au départ d'un surfeur, on rélargit au pic. */
     val dynamicZoom: Boolean get() = config.searchZoom < config.followZoom - 0.05
     private var zoomInUntilUs = Long.MIN_VALUE
+    /** Recentrage sur le groupe : depuis quand le centre est vide (µs), et la direction visée à la place du pic. */
+    private var centreEmptySinceUs = Long.MIN_VALUE
+    private var groupDeg: Double? = null
 
     // Recherche
     private var searchIndex = 0
@@ -214,6 +228,7 @@ class Director(
             zoom = if (active || now < zoomInUntilUs) config.followZoom else config.searchZoom
         }
         if (ridingId != null) {
+            centreEmptySinceUs = Long.MIN_VALUE
             // Une vague part : on suit le surfeur (au ×5 en zoom dynamique, au zoom en cours sinon).
             val t = tracks.firstOrNull { it.id == ridingId }
             if (t != null) {
@@ -243,6 +258,24 @@ class Director(
         targetId = null
         if (!zoomLocked) peak.update(now)
         enter(DirectorState.WAIT_AT_PEAK, now)
+        if (config.recenterOnGroup && !zoomLocked) {
+            val hfov = filmHfov(frame)
+            val visible = tracks.filter { it.isVisibleAt(now) }
+            val inCentre = visible.any { abs(it.azimuthDeg - heading) < config.recenterCentreFraction * hfov / 2 }
+            when {
+                inCentre || visible.isEmpty() -> centreEmptySinceUs = Long.MIN_VALUE
+                centreEmptySinceUs == Long.MIN_VALUE -> centreEmptySinceUs = now
+                now - centreEmptySinceUs >= config.recenterAfterUs -> {
+                    // Milieu du groupe visible, borné autour du pic : on vise là tant que le centre n'est pas de nouveau vide.
+                    val az = visible.map { it.azimuthDeg }.sorted().let { it[it.size / 2] }
+                    groupDeg = az.coerceIn(peak.peakDeg - config.recenterMaxDeg, peak.peakDeg + config.recenterMaxDeg)
+                    centreEmptySinceUs = Long.MIN_VALUE
+                }
+            }
+            groupDeg?.let { g ->
+                return aimAt(now, heading, g, 0.0, hfov, GimbalStyle.REPOSITION, null, "attente au pic, recentré sur le groupe (%+.0f° du pic)".format(g - peak.peakDeg))
+            }
+        }
         return aimAt(now, heading, peak.peakDeg, 0.0, filmHfov(frame), GimbalStyle.REPOSITION, null, "attente au pic")
     }
 

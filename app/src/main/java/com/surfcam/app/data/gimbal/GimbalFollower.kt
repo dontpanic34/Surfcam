@@ -47,6 +47,8 @@ class GimbalFollower(context: Context) {
     fun executeOrder(deltaDeg: Double, durationSec: Double, what: String) {
         if (!started || !enabled || !link.state.value.connected) return
         sendRotate((if (invert) -deltaDeg else deltaDeg).toFloat(), durationSec.toFloat(), what)
+        // Cap commandé cumulé, pour le rapport (il restait à 0 quand le cerveau pilotait le gimbal).
+        yawCmdDeg += deltaDeg.toFloat()
     }
 
     /** Rotation réelle mesurée au gyroscope depuis le début du suivi (degrés, positif vers la droite) ; 0 sans gyroscope. */

@@ -180,6 +180,29 @@ class CoreTest {
     }
 
     @Test
+    fun recentersOnTheGroupWhenTheCentreStaysEmpty() {
+        // Attente au pic, téléobjectif de 9° : un surfeur assis à 3,5° du centre (hors de la bande du milieu, 30 % du champ).
+        // Avant 20 s : on reste au pic. Après 20 s sans personne au centre : on vise le surfeur. Quelqu'un au centre : jamais.
+        val cam = CameraModel(1280, 720, 9.0)
+        fun aimAfter(seconds: Int, offsetDeg: Double): Double {
+            val director = com.surfcam.core.director.Director(com.surfcam.core.director.Subject.EVERYONE, 0.0)
+            val tracker = Tracker()
+            val x = cam.xForAzimuthOffset(offsetDeg)
+            var aim = 0.0
+            for (i in 0..seconds * 2) {
+                val t = i * 500_000L
+                val f = Frame(t, 0.0, 0.0, cam, 5.0, listOf(Detection(Box(x - 6, 350.0, x + 6, 370.0), 0.7)))
+                val tracks = tracker.update(WorldProjection.observeAll(f), t)
+                aim = director.onFrame(f, tracks, 0.0, null, false).aimDeg
+            }
+            return aim
+        }
+        assertEquals(0.0, aimAfter(15, 3.5), 1e-6)
+        assertTrue(aimAfter(25, 3.5) > 3.0)
+        assertEquals(0.0, aimAfter(25, 0.5), 1e-6)
+    }
+
+    @Test
     fun dualCameraAimsTheTeleAtACandidateSeenOnlyInTheWideShot() {
         // Double caméra : plan large de 20° qui détecte, téléobjectif de 9° qui filme. Un départ possible à 4° du centre est bien
         // dans le plan large, mais au bord du champ filmé : le pilote doit tourner vers lui. Sans le champ du téléobjectif, il

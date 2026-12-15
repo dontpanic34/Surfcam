@@ -171,6 +171,14 @@ fun GimbalCard() {
             }
             androidx.compose.material3.Switch(checked = waitAtPeak, onCheckedChange = { waitAtPeak = it; prefs.edit().putBoolean("waitAtPeak", it).apply() })
         }
+        var recenter by remember { mutableStateOf(prefs.getBoolean("recentrage", true)) }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(Modifier.weight(1f)) {
+                Text("Recentrer sur les surfeurs", color = SurfColors.Foam, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                Text("Entre deux vagues, si personne n'est au centre depuis 20 s mais que des surfeurs sont sur les côtés, le gimbal se décale vers eux (25° au plus du pic).", color = SurfColors.Muted, fontSize = 11.sp)
+            }
+            androidx.compose.material3.Switch(checked = recenter, onCheckedChange = { recenter = it; prefs.edit().putBoolean("recentrage", it).apply() })
+        }
         Text("Vitesse du suivi", color = SurfColors.Foam, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             for (st in com.surfcam.app.domain.gimbal.FollowController.FollowStyle.entries) {
