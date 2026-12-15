@@ -195,7 +195,7 @@ internal fun ExportDayScreen(exporter: Exporter, day: java.time.LocalDate, autoS
         val list = items ?: return@LaunchedEffect
         if (!autoSend || autoDone || running) return@LaunchedEffect
         autoDone = true
-        list.filter { tiles[keyOf(it)] != Tile.Sent && tiles[keyOf(it)] != Tile.Uploading }.forEach { selected[keyOf(it)] = true }
+        list.filter { it.alwaysResend || (tiles[keyOf(it)] != Tile.Sent && tiles[keyOf(it)] != Tile.Uploading) }.forEach { selected[keyOf(it)] = true }
         if (folderOk && selected.isNotEmpty()) send()
     }
 

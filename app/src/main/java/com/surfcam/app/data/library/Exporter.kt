@@ -108,13 +108,14 @@ class Exporter(context: Context) {
                         val d = dayOf(name, cursor.getLong(3) * 1000L)
                         if (day != null && d != day) continue
                         val uri = android.content.ContentUris.withAppendedId(MediaStore.Downloads.EXTERNAL_CONTENT_URI, cursor.getLong(0))
-                        if (names.add(name)) items += Item(folder, name, cursor.getLong(2), d, uri = uri) { resolver.openInputStream(uri) }
+                        // L'index et les corrections changent quand on corrige les vagues : toujours renvoyés (quelques Ko).
+                        if (names.add(name)) items += Item(folder, name, cursor.getLong(2), d, alwaysResend = prefix in EDITABLE, uri = uri) { resolver.openInputStream(uri) }
                     }
                 }
             } catch (_: Exception) { }
             java.io.File(appContext.filesDir, privateDir).listFiles()?.filter { it.isFile && it.name !in names }?.forEach { file ->
                 val d = dayOf(file.name, file.lastModified())
-                if (day == null || d == day) items += Item(folder, file.name, file.length(), d, file = file) { file.inputStream() }
+                if (day == null || d == day) items += Item(folder, file.name, file.length(), d, alwaysResend = prefix in EDITABLE, file = file) { file.inputStream() }
             }
         }
         // Les vignettes des silhouettes (une par vague, gardée ou rejetée) : elles servent à juger et à améliorer le tri.
@@ -184,6 +185,8 @@ class Exporter(context: Context) {
     }
 
     companion object {
+        /** Fichiers que la revue modifie : renvoyés à chaque export. */
+        val EDITABLE = setOf("SurfCam-index-", "SurfCam-corrections-")
         const val GROUP_WAVES = "Vagues"
         const val GROUP_REJECTS = "Rejets"
         const val GROUP_SESSIONS = "Films de session"
