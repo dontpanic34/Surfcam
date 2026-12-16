@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
@@ -162,7 +163,7 @@ fun CleanupScreen(
                                 )
                             }
                         }
-                        items(plan.sessions, key = { "s-${it.startMs}" }) { s ->
+                        itemsIndexed(plan.sessions, key = { i, s -> "s-${s.startMs}-$i" }) { _, s ->
                             Choice(
                                 checked = s.startMs in sessions,
                                 title = sessionLabel(s.startMs, s.endMs),

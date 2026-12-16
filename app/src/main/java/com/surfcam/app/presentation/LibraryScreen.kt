@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
@@ -937,7 +938,7 @@ fun LibraryScreen(
                     }
                 }
             }
-            items(list, key = { "s-${it.startMs}" }) { s -> DaySessionCard(s) }
+            itemsIndexed(list, key = { i, s -> "s-${s.startMs}-$i" }) { _, s -> DaySessionCard(s) }
         }
     }
 
@@ -1118,7 +1119,7 @@ fun LibraryScreen(
                         }
                         if (showSessions) {
                             item(key = "h-sessions") { SectionTitle("Sessions · ${shownSessions.size}") }
-                            items(shownSessions, key = { "session-${it.startMs}" }) { group -> SessionItem(group) }
+                            itemsIndexed(shownSessions, key = { i, g -> "session-${g.startMs}-$i" }) { _, group -> SessionItem(group) }
                         }
                         if (showWaves) {
                             item(key = "h-waves") { SectionTitle("Vagues · ${shownWaves.size}") }
