@@ -182,24 +182,59 @@ class CoreTest {
     @Test
     fun recentersOnTheGroupWhenTheCentreStaysEmpty() {
         // Attente au pic, téléobjectif de 9° : un surfeur assis à 3,5° du centre (hors de la bande du milieu, 30 % du champ).
-        // Avant 20 s : on reste au pic. Après 20 s sans personne au centre : on vise le surfeur. Quelqu'un au centre : jamais.
+        // Ancien réglage (sans mémoire, 20 s) : au pic avant 20 s, sur lui après. Nouveau (16/12) : sur lui dès ~10 s.
+        // Quelqu'un au centre : on reste autour du centre.
         val cam = CameraModel(1280, 720, 9.0)
-        fun aimAfter(seconds: Int, offsetDeg: Double): Double {
-            val director = com.surfcam.core.director.Director(com.surfcam.core.director.Subject.EVERYONE, 0.0)
+        val old = com.surfcam.core.director.DirectorConfig(lineupMemoryUs = 0, recenterAfterUs = 20_000_000, lineupReturn = false, smartSearch = false)
+        fun aimAfter(seconds: Int, offsetDeg: Double, cfg: com.surfcam.core.director.DirectorConfig = com.surfcam.core.director.DirectorConfig(), hiddenEvery: Int = 0): Double {
+            val director = com.surfcam.core.director.Director(com.surfcam.core.director.Subject.EVERYONE, 0.0, cfg)
             val tracker = Tracker()
             val x = cam.xForAzimuthOffset(offsetDeg)
             var aim = 0.0
             for (i in 0..seconds * 2) {
                 val t = i * 500_000L
-                val f = Frame(t, 0.0, 0.0, cam, 5.0, listOf(Detection(Box(x - 6, 350.0, x + 6, 370.0), 0.7)))
+                // hiddenEvery : une image sur N sans personne (une vague passe devant le surfeur).
+                val hidden = hiddenEvery > 0 && i % hiddenEvery == 0
+                val f = Frame(t, 0.0, 0.0, cam, 5.0, if (hidden) emptyList() else listOf(Detection(Box(x - 6, 350.0, x + 6, 370.0), 0.7)))
                 val tracks = tracker.update(WorldProjection.observeAll(f), t)
                 aim = director.onFrame(f, tracks, 0.0, null, false).aimDeg
             }
             return aim
         }
-        assertEquals(0.0, aimAfter(15, 3.5), 1e-6)
-        assertTrue(aimAfter(25, 3.5) > 3.0)
-        assertEquals(0.0, aimAfter(25, 0.5), 1e-6)
+        assertEquals(0.0, aimAfter(15, 3.5, old), 1e-6)
+        assertTrue(aimAfter(25, 3.5, old) > 3.0)
+        assertEquals(0.0, aimAfter(25, 0.5, old), 1e-6)
+        assertEquals(0.0, aimAfter(3, 3.5), 1e-6)
+        assertTrue(aimAfter(12, 3.5) > 3.0)
+        assertTrue(kotlin.math.abs(aimAfter(25, 0.5)) < 1.0)
+        // Le surfeur disparaît une image sur 6 derrière les vagues : l'ancien réglage ne se replace jamais, le nouveau si.
+        assertEquals(0.0, aimAfter(40, 3.5, old, hiddenEvery = 6), 1e-6)
+        assertTrue(aimAfter(15, 3.5, hiddenEvery = 6) > 3.0)
+    }
+
+    @Test
+    fun searchGoesFirstToWhereSurfersWereWaiting() {
+        // Des surfeurs attendent 30 s à 6° du pic (la caméra les voit, cap réel 6°), puis plus personne pendant 30 s, caméra
+        // revenue au pic (cap 0) : la recherche commence par la place où ils attendaient, pas par un balayage.
+        val cam = CameraModel(1280, 720, 9.0)
+        val director = com.surfcam.core.director.Director(com.surfcam.core.director.Subject.EVERYONE, 0.0)
+        val tracker = Tracker()
+        val x = cam.xForAzimuthOffset(0.0)
+        for (i in 0..60) {
+            val t = i * 500_000L
+            val f = Frame(t, 6.0, 0.0, cam, 5.0, listOf(Detection(Box(x - 6, 350.0, x + 6, 370.0), 0.7)))
+            director.onFrame(f, tracker.update(WorldProjection.observeAll(f), t), 6.0, null, false)
+        }
+        val notes = mutableListOf<String>()
+        var aim = 0.0
+        for (i in 61..140) {
+            val t = i * 500_000L
+            val f = Frame(t, 0.0, 0.0, cam, 5.0, emptyList())
+            val c = director.onFrame(f, tracker.update(WorldProjection.observeAll(f), t), 0.0, null, false)
+            notes += c.note; aim = c.aimDeg
+        }
+        assertEquals(6.0, aim, 0.5)
+        assertTrue(director.cameramanReport().startsWith("surfeurs dans le cadre"))
     }
 
     @Test

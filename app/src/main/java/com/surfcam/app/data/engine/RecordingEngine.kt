@@ -349,6 +349,7 @@ class RecordingEngine(private val context: Context) {
         stopSafetyChecks()
         val detectionSummary = try { analysis?.narrator?.summary() } catch (_: Throwable) { null }
         val modelSummary = try { analysis?.modelSummary() } catch (_: Throwable) { null }
+        val cameraman = try { analysis?.brain?.director?.cameramanReport() } catch (_: Throwable) { null }
         unregisterThermalListener()
         releaseCamera()
         teardownPipeline()
@@ -359,7 +360,8 @@ class RecordingEngine(private val context: Context) {
         energy = null
         detectionSummary?.let { SessionLog.ev("détection", it) }
         modelSummary?.let { SessionLog.ev("détecteur", "bilan : $it") }
-        val summary = buildSummary() + (batteryLine?.let { "\n$it" } ?: "")
+        cameraman?.let { SessionLog.ev("caméraman", "NOTE DU CAMÉRAMAN : $it") }
+        val summary = buildSummary() + (cameraman?.let { "\nCaméraman : $it" } ?: "") + (batteryLine?.let { "\n$it" } ?: "")
         Trail.mark("FIN")
         SessionLog.ev("bilan", summary.replace("\n", " | "))
         SessionLog.end(context)
@@ -1495,13 +1497,37 @@ class RecordingEngine(private val context: Context) {
         }
     }
 
+    /**
+     * Réglage du pilote. « Nouveau caméraman » (16/12/2026, activé par défaut, coupable dans la carte du gimbal) : mémoire des
+     * surfeurs cachés par une vague (15 s), replacement sur le groupe après 10 s au lieu de 20, carte du line-up sur 5 min (place
+     * d'attente et retour après une vague), recherche d'abord là où les surfeurs attendaient. Coupé : le pilote de la V3.
+     */
+    private fun directorConfig(): com.surfcam.core.director.DirectorConfig {
+        val gp = context.getSharedPreferences("gimbal", Context.MODE_PRIVATE)
+        val base = com.surfcam.core.director.DirectorConfig(
+            searchZoom = (watchZoom ?: TELE_ZOOM).toDouble(),
+            recenterOnGroup = gp.getBoolean("recentrage", true),
+            sweep = gp.getBoolean("balayage", false),
+        )
+        val cfg = if (gp.getBoolean("cameraman16", true)) base
+            else base.copy(lineupMemoryUs = 0, recenterAfterUs = 20_000_000, lineupReturn = false, smartSearch = false)
+        SessionLog.ev("pilote", if (gp.getBoolean("cameraman16", true))
+            "NOUVEAU CAMÉRAMAN : surfeurs cachés gardés %d s · replacement après %d s · carte du line-up %d min · recherche à la place du line-up · balayage %s · recentrage %s"
+                .format(cfg.lineupMemoryUs / 1_000_000, cfg.recenterAfterUs / 1_000_000, cfg.lineupMapUs / 60_000_000, if (cfg.sweep) "oui" else "non", if (cfg.recenterOnGroup) "oui" else "non")
+            else "pilote de la V3 (nouveau caméraman coupé) · balayage %s · recentrage %s".format(if (cfg.sweep) "oui" else "non", if (cfg.recenterOnGroup) "oui" else "non"))
+        return cfg
+    }
+
+    /** Note du caméraman en cours : part du temps d'attente avec un surfeur dans le cadre (null hors tournage). */
+    fun framedShare(): Double? = if (_state.value.phase == Phase.RUNNING) analysis?.brain?.director?.framedShare else null
+
     /** Branche le nouveau cerveau (:core) sur l'analyse : cap gyroscope horodaté, optique, journal de capteurs. */
     private fun setupBrain(options: SessionOptions) {
         val p = analysis ?: return
         val subject = if (options.subject == Subject.ME && options.markerColor != null) com.surfcam.core.director.Subject.ME else com.surfcam.core.director.Subject.EVERYONE
         val brain = com.surfcam.core.SurfBrain(
             subject, 0.0,
-            directorConfig = com.surfcam.core.director.DirectorConfig(searchZoom = (watchZoom ?: TELE_ZOOM).toDouble(), recenterOnGroup = context.getSharedPreferences("gimbal", Context.MODE_PRIVATE).getBoolean("recentrage", true), sweep = context.getSharedPreferences("gimbal", Context.MODE_PRIVATE).getBoolean("balayage", false)),
+            directorConfig = directorConfig(),
         )
         // Zone du pic tracée avant de lancer : le cap 0 du cerveau est l'axe de la caméra au démarrage, le même qu'à l'aperçu.
         val zone = _peakZone.value

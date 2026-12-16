@@ -171,11 +171,19 @@ fun GimbalCard() {
             }
             androidx.compose.material3.Switch(checked = waitAtPeak, onCheckedChange = { waitAtPeak = it; prefs.edit().putBoolean("waitAtPeak", it).apply() })
         }
+        var cameraman by remember { mutableStateOf(prefs.getBoolean("cameraman16", true)) }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(Modifier.weight(1f)) {
+                Text("Nouveau caméraman (16/12)", color = SurfColors.Foam, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                Text("Garde en mémoire les surfeurs cachés par une vague, se replace sur le groupe après 10 s, retient où ils attendent (5 min) et y revient après une vague ou quand il ne voit plus personne. Coupé : le pilote de la V3.", color = SurfColors.Muted, fontSize = 11.sp)
+            }
+            androidx.compose.material3.Switch(checked = cameraman, onCheckedChange = { cameraman = it; prefs.edit().putBoolean("cameraman16", it).apply() })
+        }
         var recenter by remember { mutableStateOf(prefs.getBoolean("recentrage", true)) }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Column(Modifier.weight(1f)) {
                 Text("Recentrer sur les surfeurs", color = SurfColors.Foam, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                Text("Entre deux vagues, si personne n'est au centre depuis 20 s mais que des surfeurs sont sur les côtés, le gimbal se décale vers eux (25° au plus du pic).", color = SurfColors.Muted, fontSize = 11.sp)
+                Text("Entre deux vagues, si personne n'est au centre depuis 10 s (20 s avec le pilote de la V3) mais que des surfeurs sont sur les côtés, le gimbal se décale vers eux (25° au plus du pic).", color = SurfColors.Muted, fontSize = 11.sp)
             }
             androidx.compose.material3.Switch(checked = recenter, onCheckedChange = { recenter = it; prefs.edit().putBoolean("recentrage", it).apply() })
         }
@@ -183,7 +191,7 @@ fun GimbalCard() {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Column(Modifier.weight(1f)) {
                 Text("Essai : balayage au ×5", color = SurfColors.Foam, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                Text("Personne en vue depuis 20 s → tour de la zone autour du pic. Coupé par défaut : le 15/12 il a balayé un quart d'heure sans rien trouver.", color = SurfColors.Muted, fontSize = 11.sp)
+                Text("Personne en vue depuis 20 s → après le retour à la place du line-up, tour de la zone ; 1 min de repos entre deux tours. Coupé par défaut : le 15/12 il a balayé un quart d'heure sans rien trouver.", color = SurfColors.Muted, fontSize = 11.sp)
             }
             androidx.compose.material3.Switch(checked = sweepOn, onCheckedChange = { sweepOn = it; prefs.edit().putBoolean("balayage", it).apply() })
         }

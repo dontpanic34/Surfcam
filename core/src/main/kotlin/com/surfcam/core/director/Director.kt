@@ -80,7 +80,8 @@ data class DirectorConfig(
      * toujours visibles sur les côtés.
      */
     val recenterOnGroup: Boolean = true,
-    val recenterAfterUs: Long = 20_000_000,
+    /** 20 s jusqu'au 16/12/2026 ; 10 s avec la mémoire du line-up (le groupe caché par une vague ne remet plus le compte à zéro). */
+    val recenterAfterUs: Long = 10_000_000,
     /** « Centre » de l'image : la bande du milieu, cette fraction de la largeur (0,3 = de 35 % à 65 %). */
     val recenterCentreFraction: Double = 0.3,
     val recenterMaxDeg: Double = 25.0,
@@ -91,6 +92,16 @@ data class DirectorConfig(
      * dernière place pendant ce délai, même caché. 0 = ancien comportement (visibles à l'image en cours seulement).
      */
     val lineupMemoryUs: Long = 15_000_000,
+    /** Carte du line-up : où les surfeurs ont attendu pendant ce délai (5 min). Sert de place d'attente et de premier arrêt de recherche. */
+    val lineupMapUs: Long = 300_000_000,
+    /** Points de carte nécessaires avant de s'en servir (sinon : le pic). */
+    val lineupMinPoints: Int = 8,
+    /** Attente et retour après une vague à la place du line-up (carte) plutôt qu'au pic des départs. */
+    val lineupReturn: Boolean = true,
+    /** Personne en vue depuis [sweepAfterUs] : retour d'abord là où les surfeurs attendaient (carte du line-up). */
+    val smartSearch: Boolean = true,
+    /** Après une recherche sans résultat, repos à la place d'attente avant la suivante. */
+    val searchRestUs: Long = 60_000_000,
     /**
      * Balayage au ×5 (avec le recentrage) : personne de visible depuis [sweepAfterUs] → le gimbal fait le tour de la zone
      * autour du pic, par pas de [searchStepFraction] du champ, [searchDwellUs] à chaque arrêt, jusqu'à [recenterMaxDeg] de
@@ -154,6 +165,20 @@ class Director(
     private var groupDeg: Double? = null
     /** Dernière place vue (azimut) et instant, par piste : la mémoire du line-up. */
     private val lineup = HashMap<Int, Pair<Double, Long>>()
+    /** Carte du line-up (azimut, instant) sur [DirectorConfig.lineupMapUs], et place d'attente qui en découle. */
+    private val lineupMap = ArrayDeque<Pair<Double, Long>>()
+    private val mapLastByTrack = HashMap<Int, Long>()
+    private var homeDeg = 0.0
+    private var homeAtUs = Long.MIN_VALUE
+    /** Note du caméraman. */
+    private var waitUs = 0L
+    private var framedUs = 0L
+    private var lastWaitUs = Long.MIN_VALUE
+    private var repositions = 0
+    private var searches = 0
+    private var searchesFound = 0
+    private val searchStops = ArrayList<Double>()
+    private var searchFromHome = false
     /** Balayage : depuis quand personne n'est visible, arrêt en cours (-1 : pas de balayage) et depuis quand on y est. */
     private var nobodySinceUs = Long.MIN_VALUE
     private var sweepIndex = -1
@@ -256,6 +281,9 @@ class Director(
             centreEmptySinceUs = Long.MIN_VALUE
             nobodySinceUs = Long.MIN_VALUE
             sweepIndex = -1
+            // Après la vague : retour à la place du line-up (carte), pas à l'ancien recentrage.
+            if (config.lineupReturn) groupDeg = null
+            lastWaitUs = Long.MIN_VALUE
             // Une vague part : on suit le surfeur (au ×5 en zoom dynamique, au zoom en cours sinon).
             val t = tracks.firstOrNull { it.id == ridingId }
             if (t != null) {
@@ -285,35 +313,67 @@ class Director(
         targetId = null
         if (!zoomLocked) peak.update(now)
         enter(DirectorState.WAIT_AT_PEAK, now)
+        val hfov = filmHfov(frame)
+        val seenNow = tracks.filter { it.isVisibleAt(now) }
+        // Note du caméraman : part du temps d'attente avec au moins un surfeur dans le cadre.
+        if (lastWaitUs != Long.MIN_VALUE) {
+            val dt = (now - lastWaitUs).coerceIn(0L, 2_000_000L)
+            waitUs += dt
+            if (seenNow.isNotEmpty()) framedUs += dt
+        }
+        lastWaitUs = now
+        // Carte du line-up : où les surfeurs attendent, sur plusieurs minutes (un point par piste et par seconde au plus).
+        if (config.lineupMapUs > 0) {
+            for (t in seenNow) {
+                val last = mapLastByTrack[t.id]
+                if (last == null || now - last >= 1_000_000L) {
+                    lineupMap.addLast(t.azimuthDeg to now)
+                    mapLastByTrack[t.id] = now
+                }
+            }
+            while (lineupMap.isNotEmpty() && now - lineupMap.first().second > config.lineupMapUs) lineupMap.removeFirst()
+            if (mapLastByTrack.size > 500) mapLastByTrack.entries.removeIf { now - it.value > 10_000_000L }
+        }
+        val home = home(now, hfov)
         if (config.recenterOnGroup && !zoomLocked) {
-            val hfov = filmHfov(frame)
             // Surfeurs présents : visibles maintenant, ou vus il y a peu et peut-être cachés par une vague (mémoire du line-up).
-            val visible = if (config.lineupMemoryUs > 0) lineup.values.map { it.first } else tracks.filter { it.isVisibleAt(now) }.map { it.azimuthDeg }
-            // Balayage au ×5 : personne en vue depuis un moment.
+            val visible = if (config.lineupMemoryUs > 0) lineup.values.map { it.first } else seenNow.map { it.azimuthDeg }
             if (visible.isNotEmpty()) {
                 if (sweepIndex >= 0) {
-                    // Trouvé pendant le balayage : on se recentre sur ce qu'on voit, et le balayage s'arrête.
-                    groupDeg = visible.sorted().let { it[it.size / 2] }
-                        .coerceIn(peak.peakDeg - config.recenterMaxDeg, peak.peakDeg + config.recenterMaxDeg)
+                    // Trouvé pendant la recherche : on se recentre sur ce qu'on voit, et la recherche s'arrête.
+                    setGroup(visible.sorted().let { it[it.size / 2] }.coerceIn(peak.peakDeg - config.recenterMaxDeg, peak.peakDeg + config.recenterMaxDeg))
                     sweepIndex = -1
+                    searchesFound++
                     centreEmptySinceUs = Long.MIN_VALUE
                 }
                 nobodySinceUs = Long.MIN_VALUE
-            } else if (config.sweep) {
+            } else if (config.smartSearch || config.sweep) {
                 if (nobodySinceUs == Long.MIN_VALUE) nobodySinceUs = now
-                if (sweepIndex < 0 && now - nobodySinceUs >= config.sweepAfterUs) { sweepIndex = 0; sweepPosSinceUs = now }
-                if (sweepIndex >= 0) {
+                if (sweepIndex < 0 && now - nobodySinceUs >= config.sweepAfterUs) {
+                    // Arrêts : d'abord là où les surfeurs attendaient ces dernières minutes (carte du line-up), puis, avec le
+                    // balayage, 1 à gauche, 1 à droite, 2 à gauche… autour de cette place.
                     val stepDeg = config.searchStepFraction * hfov
-                    val n = (config.recenterMaxDeg / stepDeg).toInt().coerceAtLeast(1)
-                    // Arrêts : 1 à gauche, 1 à droite, 2 à gauche, 2 à droite… autour du pic.
-                    val stops = (1..n).flatMap { listOf(-it * stepDeg, it * stepDeg) }
+                    searchStops.clear()
+                    if (config.smartSearch && abs(home - heading) > 0.3 * hfov) searchStops += home
+                    if (config.sweep) {
+                        val n = (config.recenterMaxDeg / stepDeg).toInt().coerceAtLeast(1)
+                        for (k in 1..n) { searchStops += home - k * stepDeg; searchStops += home + k * stepDeg }
+                    }
+                    if (searchStops.isEmpty()) nobodySinceUs = now + config.searchRestUs // déjà à la bonne place : rien à chercher
+                    else { sweepIndex = 0; sweepPosSinceUs = now; searches++; searchFromHome = config.smartSearch && searchStops[0] == home }
+                }
+                if (sweepIndex >= 0) {
+                    val stops = searchStops
                     if (now - sweepPosSinceUs >= config.searchDwellUs) { sweepIndex++; sweepPosSinceUs = now }
                     if (sweepIndex >= stops.size) {
-                        // Tour complet sans personne : retour au pic, nouvel essai plus tard.
-                        sweepIndex = -1; nobodySinceUs = now; groupDeg = null
+                        // Tour complet sans personne : retour à la place du line-up, nouvel essai seulement après un repos
+                        // (le 15/12, le balayage sans fin avait remplacé l'attente au pic pendant ~15 min).
+                        sweepIndex = -1; nobodySinceUs = now + config.searchRestUs; groupDeg = null
                     } else {
-                        val deg = peak.peakDeg + stops[sweepIndex]
-                        return aimAt(now, heading, deg, 0.0, hfov, GimbalStyle.REPOSITION, null, "balayage ×5 : personne en vue, arrêt ${sweepIndex + 1}/${stops.size} (%+.0f° du pic)".format(stops[sweepIndex]))
+                        val deg = stops[sweepIndex].coerceIn(peak.peakDeg - config.recenterMaxDeg, peak.peakDeg + config.recenterMaxDeg)
+                        val label = if (sweepIndex == 0 && searchFromHome) "personne en vue : retour là où les surfeurs attendaient"
+                            else "balayage ×5 : personne en vue, arrêt ${sweepIndex + 1}/${stops.size}"
+                        return aimAt(now, heading, deg, 0.0, hfov, GimbalStyle.REPOSITION, null, "$label (%+.0f° du pic)".format(deg - peak.peakDeg))
                     }
                 }
             }
@@ -323,8 +383,7 @@ class Director(
                 centreEmptySinceUs == Long.MIN_VALUE -> centreEmptySinceUs = now
                 now - centreEmptySinceUs >= config.recenterAfterUs -> {
                     // Milieu du groupe visible, borné autour du pic : on vise là tant que le centre n'est pas de nouveau vide.
-                    val az = visible.sorted().let { it[it.size / 2] }
-                    groupDeg = az.coerceIn(peak.peakDeg - config.recenterMaxDeg, peak.peakDeg + config.recenterMaxDeg)
+                    setGroup(visible.sorted().let { it[it.size / 2] }.coerceIn(peak.peakDeg - config.recenterMaxDeg, peak.peakDeg + config.recenterMaxDeg))
                     centreEmptySinceUs = Long.MIN_VALUE
                 }
             }
@@ -332,8 +391,46 @@ class Director(
                 return aimAt(now, heading, g, 0.0, hfov, GimbalStyle.REPOSITION, null, "attente au pic, recentré sur le groupe (%+.0f° du pic)".format(g - peak.peakDeg))
             }
         }
-        return aimAt(now, heading, peak.peakDeg, 0.0, filmHfov(frame), GimbalStyle.REPOSITION, null, "attente au pic")
+        val label = if (home != peak.peakDeg) "attente à la place du line-up (%+.0f° du pic)".format(home - peak.peakDeg) else "attente au pic"
+        return aimAt(now, heading, home, 0.0, filmHfov(frame), GimbalStyle.REPOSITION, null, label)
     }
+
+    private fun setGroup(deg: Double) {
+        if (groupDeg == null || abs(deg - groupDeg!!) > 0.5) repositions++
+        groupDeg = deg
+    }
+
+    /**
+     * Place d'attente : là où les surfeurs ont attendu ces dernières minutes (fenêtre de la largeur du cadre qui en contient le
+     * plus, les plus récents comptant davantage), bornée autour du pic. Sans carte (pas assez de points) : le pic.
+     */
+    private fun home(now: Long, hfov: Double): Double {
+        if (!config.lineupReturn || lineupMap.size < config.lineupMinPoints) return peak.peakDeg
+        if (now - homeAtUs < 2_000_000L && homeAtUs != Long.MIN_VALUE) return homeDeg
+        val pts = lineupMap.map { it.first to (1.0 - (now - it.second).toDouble() / config.lineupMapUs).coerceAtLeast(0.05) }.sortedBy { it.first }
+        val w = 0.6 * hfov
+        var best = 0.0; var bi = 0; var bj = 0; var j = 0; var sum = 0.0
+        for (i in pts.indices) {
+            while (j < pts.size && pts[j].first - pts[i].first <= w) { sum += pts[j].second; j++ }
+            if (sum > best) { best = sum; bi = i; bj = j }
+            sum -= pts[i].second
+        }
+        val inWin = pts.subList(bi, bj)
+        val centre = inWin.sumOf { it.first * it.second } / inWin.sumOf { it.second }
+        homeDeg = centre.coerceIn(peak.peakDeg - config.recenterMaxDeg, peak.peakDeg + config.recenterMaxDeg)
+        homeAtUs = now
+        return homeDeg
+    }
+
+    /** Note du caméraman, pour le rapport : part du temps d'attente avec un surfeur dans le cadre, replacements, recherches. */
+    fun cameramanReport(): String {
+        val share = if (waitUs > 0) 100.0 * framedUs / waitUs else 0.0
+        return "surfeurs dans le cadre %.0f %% du temps d'attente (%.0f min sur %.0f) · %d replacement(s) sur le groupe · %d recherche(s), %d réussie(s)"
+            .format(share, framedUs / 6e7, waitUs / 6e7, repositions, searches, searchesFound)
+    }
+
+    /** Part du temps d'attente avec un surfeur dans le cadre, de 0 à 1 (null tant qu'on n'a pas attendu). */
+    val framedShare: Double? get() = if (waitUs > 0) framedUs.toDouble() / waitUs else null
 
     // ---------------------------------------------------------------------------------------------------------------------
     // Mode moi

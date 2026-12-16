@@ -395,6 +395,8 @@ private fun Viewfinder(engine: RecordingEngine, state: EngineState, hasCamera: B
                 LaunchedEffect(Unit) { while (true) { now = System.currentTimeMillis(); delay(1_000) } }
                 val secs = ((now - state.startedAtMs).coerceAtLeast(0L) / 1000).toInt()
                 InfoChip("%d:%02d:%02d · %d vague%s".format(secs / 3600, secs / 60 % 60, secs % 60, state.waves, if (state.waves > 1) "s" else ""), SurfColors.Foam)
+                // Note du caméraman en direct : part du temps d'attente avec un surfeur dans le cadre.
+                engine.framedShare()?.let { sh -> InfoChip("cadre %d %%".format((sh * 100).toInt()), if (sh >= 0.6) SurfColors.Ok else if (sh >= 0.35) SurfColors.Warn else SurfColors.Alert) }
             }
             Spacer(Modifier.weight(1f))
             // Objectif : affiché seulement s'il y a un problème (×5 non confirmé pendant la session).

@@ -74,6 +74,8 @@ class ReplayJournalTest {
                 "lineupMemoryUs" -> dirCfg.copy(lineupMemoryUs = v.toLong())
                 "recenterAfterUs" -> dirCfg.copy(recenterAfterUs = v.toLong())
                 "sweep" -> dirCfg.copy(sweep = v.toBoolean())
+                "lineupReturn" -> dirCfg.copy(lineupReturn = v.toBoolean())
+                "smartSearch" -> dirCfg.copy(smartSearch = v.toBoolean())
                 else -> error("réglage inconnu : $k")
             }
         }
@@ -181,6 +183,8 @@ class ReplayJournalTest {
         trackerDiag?.close()
         println("== rejeu : $frames images, ${stats.size} pistes")
         println("== ordres au gimbal (cerveau rejoué, sur la trajectoire réelle de la caméra) : ${orders.values.sumOf { it.first }}")
+        println("== note du caméraman : ${brain.director.cameramanReport()}")
+        System.getenv("SURFCAM_NOTE")?.let { File(it).writeText(brain.director.cameramanReport()) }
         orders.entries.sortedByDescending { it.value.first }.forEach { println("   ${it.value.first} ordres, %.0f° au total : ${it.key}".format(it.value.second)) }
         // Comparaison de réglages du déclenchement (SURFCAM_VOTES="3:500,2:300" = votes nécessaires : étalement minimal en ms).
         System.getenv("SURFCAM_VOTES")?.split(',')?.forEach { spec ->
