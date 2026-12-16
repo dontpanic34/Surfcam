@@ -68,6 +68,12 @@ class Camera2Source(context: Context) {
         fun onLensInfo(text: String)
         fun onError(message: String)
 
+        /**
+         * Indicateur d'objectif affiché à l'écran : quel objectif fait réellement l'image et avec quel recadrage.
+         * [ok] = true : vrai ×5 (tout le capteur du téléobjectif) ; false : ×10 recadré ou ×5 + zoom numérique ; null : autre.
+         */
+        fun onLensBadge(text: String, ok: Boolean?) = Unit
+
         /** Le flux d'analyse a été refusé par la caméra : la session continue sans lui. */
         fun onAnalysisUnavailable() = Unit
 
@@ -131,6 +137,11 @@ class Camera2Source(context: Context) {
     // Bascule automatique sur le téléobjectif à partir de ×5 : la caméra ne le fait pas toute seule pour une app tierce.
     // Possible seulement à 30 i/s ou moins (le téléobjectif ne filme pas à 60 i/s) et si le téléobjectif n'est pas déjà forcé.
     private var telePhysicalId: String? = null
+    /** Caméra ouverte et focale équivalente de l'objectif principal : pour l'indicateur d'objectif. */
+    private var openedId: String? = null
+    private var mainEquivMm = 0f
+    private var lastBadge = ""
+    private var lastBadgeKey = ""
     private var teleSwitchAllowed = false
     private var teleActive = false
     private var lastLensSwitchMs = 0L
@@ -255,6 +266,7 @@ class Camera2Source(context: Context) {
         var physical: String? = null
         var sizeChars = logical
         val mainEquiv = equivFocal(logical)
+        mainEquivMm = mainEquiv
         val teles = logical.physicalCameraIds
             .mapNotNull { pid -> runCatching { pid to manager.getCameraCharacteristics(pid) }.getOrNull() }
             .filter { equivFocal(it.second) >= 2.5f * mainEquiv }
@@ -362,6 +374,9 @@ class Camera2Source(context: Context) {
         this.fpsRange = probe.fpsRange
         this.physicalId = probe.physicalId
         this.telePhysicalId = probe.telePhysicalId
+        this.openedId = probe.cameraId
+        this.lastBadge = ""
+        this.lastBadgeKey = ""
         // Zoom sans coupure : on ne recrée plus la session pour basculer sur le téléobjectif. Le rapport de zoom est posé sur la
         // caméra logique et c'est le téléphone qui passe lui-même d'un objectif à l'autre, sans couper l'image (comme l'appli
         // Appareil photo). L'objectif réellement actif reste écrit dans le rapport pour le vérifier.
@@ -898,9 +913,56 @@ class Camera2Source(context: Context) {
             lastLensInfo = text
             listener?.onLensInfo(text)
         }
+        lensBadge(active)
     }
 
     /** Focale équivalente 24x36 : permet de comparer les objectifs entre eux. */
+    /**
+     * Indicateur d'objectif (essai du 16/12 : « je suis bien plus zoomé que Google Caméra ») : dit à l'écran si l'image vient
+     * du vrai ×5 (tout le capteur du téléobjectif, champ ≈ 18°), du ×10 recadré (moitié centrale du capteur, ≈ 9°) ou d'un zoom
+     * numérique. Calculé à partir de l'objectif réellement actif renvoyé par le téléphone, pas de ce qu'on a demandé.
+     */
+    private fun lensBadge(active: String?) {
+        val id = active ?: physicalId ?: openedId ?: return
+        // Recalculé seulement quand l'objectif ou le zoom change (pas à chaque image).
+        val key = "$id/$zoom/$teleActive/$physicalId"
+        if (key == lastBadgeKey) return
+        lastBadgeKey = key
+        val c = runCatching { manager.getCameraCharacteristics(id) }.getOrNull() ?: return
+        val focal = c.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)?.firstOrNull() ?: return
+        val width = c.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE)?.width ?: return
+        if (focal <= 0f || width <= 0f || mainEquivMm <= 0f) return
+        val equiv = focal * 36f / width
+        val isTele = equiv >= 2.5f * mainEquivMm
+        // Part numérique réellement appliquée sur cet objectif.
+        val digital = when {
+            teleActive -> maxOf(1f, zoom / TELEPHOTO_SWITCH)
+            physicalId != null || (openedId != null && id == openedId && isTele) -> zoom
+            isTele -> zoom / TELEPHOTO_SWITCH // zoom continu sur la caméra logique : le téléphone compte le télé pour ×5
+            else -> zoom
+        }.coerceAtLeast(1f)
+        // Téléobjectif recadré : un autre objectif a la même focale et un capteur nettement plus large (sur ce Pixel, 6 contre 4).
+        val cropped = isTele && runCatching { openedId?.let { manager.getCameraCharacteristics(it) } }.getOrNull()
+            ?.physicalCameraIds.orEmpty().any { o ->
+                o != id && runCatching { manager.getCameraCharacteristics(o) }.getOrNull()?.let { oc ->
+                    val of = oc.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)?.firstOrNull() ?: 0f
+                    val ow = oc.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE)?.width ?: 0f
+                    kotlin.math.abs(of - focal) < 0.05f && ow > width * 1.2f
+                } == true
+            }
+        val fov = Math.toDegrees(2.0 * kotlin.math.atan(width / 2.0 / focal / digital)).toFloat()
+        val digitalText = if (digital > 1.05f) " + numérique ×%.1f".format(digital).replace('.', ',') else ""
+        val (text, ok) = when {
+            isTele && cropped -> "×10 RECADRÉ$digitalText · %.0f°".format(fov) to false
+            isTele -> (if (digital > 1.05f) "×5$digitalText · %.0f°".format(fov) else "VRAI ×5 · %.0f°".format(fov)) to (digital <= 1.05f)
+            else -> "objectif $id ×%.1f · %.0f°".format(equiv / mainEquivMm * digital, fov).replace('.', ',') to null
+        }
+        if (text == lastBadge) return
+        lastBadge = text
+        com.surfcam.app.data.engine.SessionLog.ev("objectif", "indicateur à l'écran : $text (objectif $id)")
+        listener?.onLensBadge(text, ok)
+    }
+
     private fun equivFocal(c: CameraCharacteristics): Float {
         val focal = c.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)?.firstOrNull() ?: return 0f
         val width = c.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE)?.width ?: return 0f

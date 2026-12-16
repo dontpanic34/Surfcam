@@ -53,6 +53,9 @@ data class EngineState(
     val locked: Boolean = false,
     val lens: Lens = Lens.MAIN,
     val lensInfo: String? = null,
+    /** Indicateur d'objectif à l'écran (« VRAI ×5 · 18° », « ×10 RECADRÉ · 9° »…) et s'il est bon (vert), mauvais (orange) ou neutre. */
+    val lensBadge: String? = null,
+    val lensBadgeOk: Boolean? = null,
     /** Faux quand l'image est recadrée numériquement (zoom au-delà de l'objectif actif). */
     val opticalZoom: Boolean = true,
     /** Faux si la stabilisation optique n'est pas appliquée. */
@@ -425,6 +428,9 @@ class RecordingEngine(private val context: Context) {
 
                 override fun onLensInfo(text: String) {
                     _state.update { it.copy(lensInfo = text) }
+                }
+                override fun onLensBadge(text: String, ok: Boolean?) {
+                    _state.update { it.copy(lensBadge = text, lensBadgeOk = ok) }
                 }
 
                 override fun onError(message: String) {
@@ -972,6 +978,9 @@ class RecordingEngine(private val context: Context) {
                 }, "hdr-restart").start()
             }
 
+            override fun onLensBadge(text: String, ok: Boolean?) {
+                _state.update { it.copy(lensBadge = text, lensBadgeOk = ok) }
+            }
             override fun onLensInfo(text: String) {
                 _state.update { it.copy(lensInfo = text) }
                 // Preuve dans le rapport : l'objectif réellement actif et sa focale, à chaque changement.

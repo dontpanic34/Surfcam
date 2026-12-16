@@ -399,6 +399,8 @@ private fun Viewfinder(engine: RecordingEngine, state: EngineState, hasCamera: B
             Spacer(Modifier.weight(1f))
             // Objectif : affiché seulement s'il y a un problème (×5 non confirmé pendant la session).
             if (running && state.lens == com.surfcam.app.data.camera.Lens.TELE && !state.opticalZoom) InfoChip("×5 non confirmé", SurfColors.Alert)
+            // Indicateur d'objectif, toujours visible (aperçu et tournage) : vert = vrai ×5, orange = recadré ou zoom numérique.
+            state.lensBadge?.let { InfoChip(it, when (state.lensBadgeOk) { true -> SurfColors.Ok; false -> SurfColors.Warn; null -> SurfColors.Foam }) }
             // Inclinaison seule : un toucher redresse tout seul ; un appui long montre les flèches de réglage manuel.
             horizon?.takeIf { kotlin.math.abs(it) <= 30f }?.let { angle ->
                 val tilted = kotlin.math.abs(angle) > 0.3f
