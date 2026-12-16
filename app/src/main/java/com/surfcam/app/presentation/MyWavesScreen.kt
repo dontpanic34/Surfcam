@@ -180,7 +180,7 @@ fun MyWavesScreen(
                             if (current != null) FilterChip(selected = onlyMine, onClick = { onlyMine = !onlyMine }, label = { Text("Seulement $current") })
                         }
                         LazyVerticalGrid(columns = GridCells.Adaptive(150.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxSize()) {
-                            items(shown, key = { it.name }) { v ->
+                            items(shown, key = { it.key }) { v ->
                                 val base = v.name.removeSuffix(".mp4")
                                 WaveCell(v, store, who[base], score[base], current,
                                     onPlay = { playing = shown to shown.indexOf(v) },

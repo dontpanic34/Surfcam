@@ -140,6 +140,8 @@ class Camera2Source(context: Context) {
     /** Caméra ouverte et focale équivalente de l'objectif principal : pour l'indicateur d'objectif. */
     private var openedId: String? = null
     private var mainEquivMm = 0f
+    /** Caméra logique (celle qui regroupe les objectifs) : sert à reconnaître un téléobjectif recadré. */
+    private var logicalId: String? = null
     private var lastBadge = ""
     private var lastBadgeKey = ""
     private var teleSwitchAllowed = false
@@ -267,6 +269,7 @@ class Camera2Source(context: Context) {
         var sizeChars = logical
         val mainEquiv = equivFocal(logical)
         mainEquivMm = mainEquiv
+        logicalId = id
         val teles = logical.physicalCameraIds
             .mapNotNull { pid -> runCatching { pid to manager.getCameraCharacteristics(pid) }.getOrNull() }
             .filter { equivFocal(it.second) >= 2.5f * mainEquiv }
@@ -942,7 +945,7 @@ class Camera2Source(context: Context) {
             else -> zoom
         }.coerceAtLeast(1f)
         // Téléobjectif recadré : un autre objectif a la même focale et un capteur nettement plus large (sur ce Pixel, 6 contre 4).
-        val cropped = isTele && runCatching { openedId?.let { manager.getCameraCharacteristics(it) } }.getOrNull()
+        val cropped = isTele && runCatching { (logicalId ?: openedId)?.let { manager.getCameraCharacteristics(it) } }.getOrNull()
             ?.physicalCameraIds.orEmpty().any { o ->
                 o != id && runCatching { manager.getCameraCharacteristics(o) }.getOrNull()?.let { oc ->
                     val of = oc.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)?.firstOrNull() ?: 0f

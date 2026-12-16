@@ -594,7 +594,8 @@ fun LibraryScreen(
     val q = query.trim().lowercase()
     val waveOnlyFilter = judge != "all" || favOnly
 
-    val shownWaves = waveInfos.mapNotNull { info -> byKey[info.key]?.let { info to it } }
+    // Une même vague peut appartenir à deux sessions (deux départs dans la même minute, 16/12) : une seule fois dans la liste.
+    val shownWaves = waveInfos.distinctBy { it.key }.mapNotNull { info -> byKey[info.key]?.let { info to it } }
         .filter { (info, v) ->
             (dayFilter == null || dateOfMs(info.startMs) == dayFilter) &&
                 (!favOnly || v.name in favs) &&
@@ -606,7 +607,7 @@ fun LibraryScreen(
                 (q.isEmpty() || "${VideoNaming.shortTitle(v.name)} ${clock(info.startMs)} ${v.name}".lowercase().contains(q))
         }
         .sortedByDescending { it.first.startMs }
-    val shownMontages = if (waveOnlyFilter) emptyList() else montageInfos.mapNotNull { info -> byKey[info.key]?.let { info to it } }
+    val shownMontages = if (waveOnlyFilter) emptyList() else montageInfos.distinctBy { it.key }.mapNotNull { info -> byKey[info.key]?.let { info to it } }
         .filter { (info, v) ->
             (dayFilter == null || dateOfMs(info.startMs) == dayFilter) &&
                 (q.isEmpty() || "${VideoNaming.shortTitle(v.name)} ${clock(info.startMs)}".lowercase().contains(q))

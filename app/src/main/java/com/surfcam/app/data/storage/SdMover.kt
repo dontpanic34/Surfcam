@@ -40,8 +40,13 @@ object SdMover {
 
     /** Met un fichier (déjà sur le téléphone) en file d'attente pour la carte [volume], dans le dossier [relativePath]. */
     @Synchronized
-    fun enqueue(c: Context, uri: Uri?, name: String, volume: String, relativePath: String) {
+    /** Un seul « .mp4 » à la fin du nom (« x.mp4.mp4 » → « x.mp4 »). */
+    internal fun oneExtension(name: String): String = name.replace(Regex("""(\.mp4)+$"""), ".mp4")
+
+    fun enqueue(c: Context, uri: Uri?, rawName: String, volume: String, relativePath: String) {
         if (uri == null || volume == StorageTarget.PHONE) return
+        // Les appelants ajoutent « .mp4 » à un nom qui le contient parfois déjà (rapport du 14/12 : « … partie 01.mp4.mp4 »).
+        val name = oneExtension(rawName)
         val job = Job(uri.toString(), name, volume, relativePath)
         // Déjà en file pour la même carte (même fichier ou même nom) : on ne le met pas deux fois.
         if (persisted(c).any { it.volume == volume && (it.uri == job.uri || (it.name == name && it.path == relativePath)) }) {
@@ -99,7 +104,7 @@ object SdMover {
         if (job.volume == SafCard.VOLUME) return processSaf(app, job, source, sourceSize)
         if (!MediaStore.getExternalVolumeNames(app).contains(job.volume)) return false
         val values = ContentValues().apply {
-            put(MediaStore.Video.Media.DISPLAY_NAME, job.name)
+            put(MediaStore.Video.Media.DISPLAY_NAME, oneExtension(job.name))
             put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
             put(MediaStore.Video.Media.RELATIVE_PATH, job.path)
             put(MediaStore.Video.Media.IS_PENDING, 1)
@@ -135,7 +140,7 @@ object SdMover {
         val dir = SafCard.folder(app, job.path) ?: return false
         // Un essai précédent interrompu a pu laisser un fichier partiel du même nom : on écrit sous un nom provisoire.
         // Les appelants ajoutent « .mp4 » à un nom qui le contient parfois déjà : un seul suffixe sur la carte.
-        val finalName = job.name.replace(Regex("""(\.mp4)+$"""), ".mp4")
+        val finalName = oneExtension(job.name)
         val tmpName = finalName + ".part"
         SafCard.child(app, dir, tmpName)?.let { try { DocumentsContract.deleteDocument(resolver, it) } catch (_: Exception) {} }
         val target = DocumentsContract.createDocument(resolver, dir, "application/octet-stream", tmpName) ?: return false

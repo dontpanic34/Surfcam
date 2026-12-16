@@ -665,7 +665,7 @@ fun ReviewStudioScreen(
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                items(shown.size, key = { i -> "m·" + shown[i].entry.name + "·" + shown[i].entry.startMs }) { i ->
+                items(shown.size, key = { i -> "m·" + shown[i].entry.name + "·" + shown[i].entry.startMs + "·" + i }) { i ->
                     val w = shown[i]
                     val st = stateOf(w)
                     val rej = st == WaveState.REJECTED
@@ -1330,7 +1330,8 @@ private fun WaveListSheet(
                 }
             }
             LazyVerticalGrid(GridCells.Adaptive(110.dp), Modifier.weight(1f, fill = false), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(shown, key = { it.entry.name }) { w ->
+                items(shown.size, key = { i -> shown[i].entry.name + "·" + i }) { i ->
+                    val w = shown[i]
                     val st = stateOf(w)
                     Box(Modifier.aspectRatio(16f / 9f).clip(RoundedCornerShape(8.dp)).clickable { onPick(w) }) {
                         S3Thumb(library, w.video, Modifier.fillMaxSize())
