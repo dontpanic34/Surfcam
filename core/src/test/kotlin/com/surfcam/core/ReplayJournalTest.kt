@@ -66,7 +66,18 @@ class ReplayJournalTest {
                 else -> error("réglage inconnu : $k")
             }
         }
-        val brain = SurfBrain(Subject.EVERYONE, 0.0, rideConfig = rideCfg)
+        // SURFCAM_DIRCFG="lineupMemoryUs=0,recenterAfterUs=10000000" : essayer un réglage du pilote sur le journal.
+        var dirCfg = com.surfcam.core.director.DirectorConfig()
+        System.getenv("SURFCAM_DIRCFG")?.split(',')?.filter { it.contains('=') }?.forEach { kv ->
+            val (k, v) = kv.split('=', limit = 2)
+            dirCfg = when (k) {
+                "lineupMemoryUs" -> dirCfg.copy(lineupMemoryUs = v.toLong())
+                "recenterAfterUs" -> dirCfg.copy(recenterAfterUs = v.toLong())
+                "sweep" -> dirCfg.copy(sweep = v.toBoolean())
+                else -> error("réglage inconnu : $k")
+            }
+        }
+        val brain = SurfBrain(Subject.EVERYONE, 0.0, rideConfig = rideCfg, directorConfig = dirCfg)
         val hfovFix = System.getenv("SURFCAM_HFOV")?.toDouble()
         fun fix(f: com.surfcam.core.model.Frame) = if (hfovFix == null) f else f.copy(camera = com.surfcam.core.geometry.CameraModel(f.camera.widthPx, f.camera.heightPx, hfovFix))
         val stats = HashMap<Int, Stat>()

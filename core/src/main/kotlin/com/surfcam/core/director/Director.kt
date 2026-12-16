@@ -85,6 +85,13 @@ data class DirectorConfig(
     val recenterCentreFraction: Double = 0.3,
     val recenterMaxDeg: Double = 25.0,
     /**
+     * Mémoire du line-up (16/12/2026) : un surfeur qui attend disparaît souvent derrière une vague qui passe. Avant, une seule
+     * image sans personne remettait à zéro le compte des [recenterAfterUs] : le 15/12, les surfeurs n'étaient visibles d'affilée
+     * que 6 s en médiane, et le gimbal ne s'est replacé que 6 fois en 74 min. Désormais chaque surfeur vu reste compté à sa
+     * dernière place pendant ce délai, même caché. 0 = ancien comportement (visibles à l'image en cours seulement).
+     */
+    val lineupMemoryUs: Long = 15_000_000,
+    /**
      * Balayage au ×5 (avec le recentrage) : personne de visible depuis [sweepAfterUs] → le gimbal fait le tour de la zone
      * autour du pic, par pas de [searchStepFraction] du champ, [searchDwellUs] à chaque arrêt, jusqu'à [recenterMaxDeg] de
      * chaque côté. Au premier surfeur vu, il s'arrête et se recentre sur lui ; sinon il revient au pic.
@@ -145,6 +152,8 @@ class Director(
     /** Recentrage sur le groupe : depuis quand le centre est vide (µs), et la direction visée à la place du pic. */
     private var centreEmptySinceUs = Long.MIN_VALUE
     private var groupDeg: Double? = null
+    /** Dernière place vue (azimut) et instant, par piste : la mémoire du line-up. */
+    private val lineup = HashMap<Int, Pair<Double, Long>>()
     /** Balayage : depuis quand personne n'est visible, arrêt en cours (-1 : pas de balayage) et depuis quand on y est. */
     private var nobodySinceUs = Long.MIN_VALUE
     private var sweepIndex = -1
@@ -233,6 +242,10 @@ class Director(
 
     private fun everyone(frame: Frame, tracks: List<Track>, heading: Double, ridingId: Int?, zoomLocked: Boolean): Command {
         val now = frame.timeUs
+        if (config.lineupMemoryUs > 0) {
+            for (t in tracks) if (t.isVisibleAt(now)) lineup[t.id] = t.azimuthDeg to now
+            lineup.entries.removeIf { now - it.value.second > config.lineupMemoryUs }
+        }
         if (dynamicZoom) {
             // Zoom dynamique : un surfeur part (vague ou départ possible) → téléobjectif ×5 ; calme depuis un moment → surveillance.
             val active = ridingId != null || candidateTrackId != null
@@ -274,12 +287,13 @@ class Director(
         enter(DirectorState.WAIT_AT_PEAK, now)
         if (config.recenterOnGroup && !zoomLocked) {
             val hfov = filmHfov(frame)
-            val visible = tracks.filter { it.isVisibleAt(now) }
+            // Surfeurs présents : visibles maintenant, ou vus il y a peu et peut-être cachés par une vague (mémoire du line-up).
+            val visible = if (config.lineupMemoryUs > 0) lineup.values.map { it.first } else tracks.filter { it.isVisibleAt(now) }.map { it.azimuthDeg }
             // Balayage au ×5 : personne en vue depuis un moment.
             if (visible.isNotEmpty()) {
                 if (sweepIndex >= 0) {
                     // Trouvé pendant le balayage : on se recentre sur ce qu'on voit, et le balayage s'arrête.
-                    groupDeg = visible.map { it.azimuthDeg }.sorted().let { it[it.size / 2] }
+                    groupDeg = visible.sorted().let { it[it.size / 2] }
                         .coerceIn(peak.peakDeg - config.recenterMaxDeg, peak.peakDeg + config.recenterMaxDeg)
                     sweepIndex = -1
                     centreEmptySinceUs = Long.MIN_VALUE
@@ -303,13 +317,13 @@ class Director(
                     }
                 }
             }
-            val inCentre = visible.any { abs(it.azimuthDeg - heading) < config.recenterCentreFraction * hfov / 2 }
+            val inCentre = visible.any { abs(it - heading) < config.recenterCentreFraction * hfov / 2 }
             when {
                 inCentre || visible.isEmpty() -> centreEmptySinceUs = Long.MIN_VALUE
                 centreEmptySinceUs == Long.MIN_VALUE -> centreEmptySinceUs = now
                 now - centreEmptySinceUs >= config.recenterAfterUs -> {
                     // Milieu du groupe visible, borné autour du pic : on vise là tant que le centre n'est pas de nouveau vide.
-                    val az = visible.map { it.azimuthDeg }.sorted().let { it[it.size / 2] }
+                    val az = visible.sorted().let { it[it.size / 2] }
                     groupDeg = az.coerceIn(peak.peakDeg - config.recenterMaxDeg, peak.peakDeg + config.recenterMaxDeg)
                     centreEmptySinceUs = Long.MIN_VALUE
                 }
