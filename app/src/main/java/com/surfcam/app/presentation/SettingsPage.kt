@@ -196,7 +196,7 @@ fun SettingsPage(
             item { S3Section("Version") }
             item {
                 Text(
-                    "SurfCam 3 · essai vrai ×5 + caméraman (violette) · $version\n" +
+                    "SurfCam 3 · essai vrai ×5 + caméraman + pastilles (violette) · $version\n" +
                         "Stockage choisi : ${if (options.storage == StorageTarget.PHONE) "téléphone" else options.storage}",
                     color = SurfColors.Muted, fontSize = 13.sp, modifier = Modifier.padding(4.dp),
                 )

@@ -377,6 +377,25 @@ private fun Viewfinder(engine: RecordingEngine, state: EngineState, hasCamera: B
                     contentAlignment = Alignment.Center,
                 ) { Text("‹", color = SurfColors.Foam, fontSize = 24.sp, fontWeight = FontWeight.Bold) }
             }
+            if (!running && state.phase == Phase.PREVIEW) {
+                // Pastilles de l'essai : tout est-il réglé ? (un toucher corrige) · caméraman nouveau ou V3 (un toucher bascule).
+                val ctx = LocalContext.current
+                var tick by remember { mutableStateOf(0) }
+                LaunchedEffect(Unit) { com.surfcam.app.data.engine.TrialSetup.applyOnce(ctx); tick++ }
+                val items = remember(tick) { com.surfcam.app.data.engine.TrialSetup.check(ctx) }
+                val bad = items.filter { !it.ok }
+                InfoChip(
+                    if (bad.isEmpty()) "✓ Essai prêt" else "⚠ ${bad.size} à régler · toucher ici",
+                    if (bad.isEmpty()) SurfColors.Ok else SurfColors.Warn,
+                    Modifier.clickable(enabled = bad.isNotEmpty()) { com.surfcam.app.data.engine.TrialSetup.apply(ctx); tick++ },
+                )
+                val camOn = remember(tick) { com.surfcam.app.data.engine.TrialSetup.cameramanOn(ctx) }
+                InfoChip(
+                    if (camOn) "Caméraman : nouveau" else "Caméraman : V3",
+                    if (camOn) SurfColors.Aqua else SurfColors.Muted,
+                    Modifier.clickable { com.surfcam.app.data.engine.TrialSetup.setCameraman(ctx, !camOn); tick++ },
+                )
+            }
             if (state.clipActive) {
                 Row(
                     Modifier.clip(RoundedCornerShape(50)).background(SurfColors.Alert).padding(horizontal = 11.dp, vertical = 6.dp),
