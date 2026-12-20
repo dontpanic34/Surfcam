@@ -30,8 +30,15 @@ class SidePlacementTest {
         }
     }
 
+    @Test fun protectsOneSurferAtTheEdgeEvenWithSomebodyAtTheCentre() {
+        val pilot = SidePlacement()
+        val pair = listOf(0.0, 8.0)
+        for (i in 0..4) assertNull(pilot.update(i * 650_000L, 0.0, 18.0, pair, pair))
+        assertEquals(2.6, pilot.update(3_250_000L, 0.0, 18.0, pair, pair)!!, 1e-6)
+    }
+
     @Test fun noShiftForIsolatedOrConflictingTargets() {
-        for (positions in listOf(group + (-7.0), listOf(0.0, 8.0), listOf(5.0, 8.0), listOf(0.0, 3.5, 5.0))) {
+        for (positions in listOf(group + (-7.0), listOf(8.0), listOf(5.0, 8.0), listOf(0.0, 3.5, 5.0))) {
             val pilot = SidePlacement()
             for (i in 0..12) assertNull(pilot.update(i * 500_000L, 0.0, 18.0, positions, positions))
         }

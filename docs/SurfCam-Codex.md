@@ -11,8 +11,8 @@ Dans l'aperçu, sélectionner **Tout le monde** et vérifier le recentrage et le
 La pastille **Codex · côtés** active le placement latéral. La toucher avant de démarrer
 pour revenir à **Référence · 16/12**. Garder les autres réglages identiques.
 
-En attente, si un surfeur a été vu au centre depuis moins de 1,5 s et que deux
-surfeurs sont visibles du même côté, dont un dans les 15 % extérieurs de l'image,
+En attente, si un surfeur a été vu au centre depuis moins de 1,5 s et qu'un
+surfeur est visible dans les 15 % extérieurs de l'image,
 le pilote peut décaler le cadre après 3 s de confirmations. Il tolère des trous
 de 1,5 s au maximum. Chaque correction est limitée à 20 % du champ. Un surfeur
 récent sur le bord opposé bloque cette correction. Une vague, une candidature

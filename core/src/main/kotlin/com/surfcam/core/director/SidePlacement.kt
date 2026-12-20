@@ -17,11 +17,12 @@ internal class SidePlacement {
             reset()
             return null
         }
-        fun group(sign: Int) = seen.count { (it - heading) * sign > 0.15 * width } >= 2 &&
-            seen.any { (it - heading) * sign >= 0.35 * width }
+        // Une personne au bord suffit, mais il faut toujours une présence centrale
+        // récente, et des confirmations du même côté pendant au moins trois secondes.
+        fun atEdge(sign: Int) = seen.any { (it - heading) * sign >= 0.35 * width }
         val sign = when {
-            group(1) -> 1
-            group(-1) -> -1
+            atEdge(1) -> 1
+            atEdge(-1) -> -1
             else -> return null
         }
         // À gauche comme à droite, réserver au moins 10 % du cadre au bord opposé.

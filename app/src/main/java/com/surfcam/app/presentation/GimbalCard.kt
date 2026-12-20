@@ -175,7 +175,7 @@ fun GimbalCard() {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Column(Modifier.weight(1f)) {
                 Text("Codex · placement latéral", color = SurfColors.Foam, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                Text("En mode Tout le monde, laisse de la marge à un groupe proche du bord même si un surfeur reste au centre. Nécessite le recentrage. Désactive pour comparer avec le pilote du 16/12.", color = SurfColors.Muted, fontSize = 11.sp)
+                Text("En mode Tout le monde, laisse de la marge à un surfeur proche du bord même si un autre reste au centre. Nécessite le recentrage. Désactive pour comparer avec le pilote du 16/12.", color = SurfColors.Muted, fontSize = 11.sp)
             }
             androidx.compose.material3.Switch(checked = cameraman, onCheckedChange = { cameraman = it; prefs.edit().putBoolean("codexPlacement", it).apply() })
         }
