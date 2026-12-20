@@ -1,0 +1,26 @@
+name: SurfCam Codex
+on:
+  push:
+    branches: [codex/surfcam-placement]
+permissions:
+  contents: read
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v4
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Tester puis compiler l'édition Codex
+        run: |
+          bash gradlew --no-daemon :core:test :app:testDebugUnitTest :app:assembleDebug
+          cp app/build/outputs/apk/debug/app-debug.apk SurfCam-Codex.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SurfCam-Codex
+          path: SurfCam-Codex.apk
+          if-no-files-found: error
