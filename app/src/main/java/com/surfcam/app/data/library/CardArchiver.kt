@@ -8,7 +8,7 @@ import java.security.MessageDigest
 
 /**
  * Copie toute une journée de SurfCam (vidéos : vagues, rejets, plans larges, sessions ; et rapports, journaux, notes) sur la
- * carte USB choisie, dans un dossier par jour : Movies/SurfCam/<jour>/<famille>/. Chaque fichier est copié sous un nom
+ * carte USB choisie, dans un dossier par jour : Movies/CodexSurfCam/<jour>/<famille>/. Chaque fichier est copié sous un nom
  * provisoire « .part », relu en entier, comparé (SHA-256) à l'original, puis renommé. Rien n'est effacé du téléphone ici :
  * [freeUp] ne supprime, sur demande, que les vidéos dont la copie est vérifiée sur la carte.
  */
@@ -26,10 +26,10 @@ class CardArchiver(context: Context) {
         .filter { it.uri == null || it.uri.authority == android.provider.MediaStore.AUTHORITY }
         .groupBy { it.folder + "/" + it.name }.values.map { copies -> copies.maxBy { it.size } }
 
-    private fun folderPath(day: java.time.LocalDate, item: Exporter.Item) = "Movies/SurfCam/$day/${item.folder}"
+    private fun folderPath(day: java.time.LocalDate, item: Exporter.Item) = "Movies/CodexSurfCam/$day/${item.folder}"
 
     // Dossiers de la carte déjà trouvés ou créés (chemin → document), pour ne pas les rechercher à chaque fichier : sur la carte
-    // du 15/12, une recherche ratée faisait recréer « SurfCam », refusé (« Failed to mkdir …/SurfCam (1) »).
+    // du 15/12, une recherche ratée faisait recréer « SurfCam », refusé (« Failed to mkdir …/CodexSurfCam (1) »).
     private val folders = HashMap<String, Uri>()
 
     private fun folder(path: String): Uri? {
@@ -59,7 +59,7 @@ class CardArchiver(context: Context) {
     fun onCard(day: java.time.LocalDate, items: List<Exporter.Item>): Set<String> {
         val out = HashSet<String>()
         for ((folder, group) in items.groupBy { it.folder }) {
-            val dir = SafCard.existingFolder(app, "Movies/SurfCam/$day/$folder") ?: continue
+            val dir = SafCard.existingFolder(app, "Movies/CodexSurfCam/$day/$folder") ?: continue
             for (item in group) {
                 if (item.alwaysResend) continue
                 val f = SafCard.child(app, dir, item.name) ?: continue

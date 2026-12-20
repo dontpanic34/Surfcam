@@ -7,8 +7,8 @@ import android.content.Context
  * l'utilisateur n'a plus à parcourir les Réglages avant chaque session.
  *
  * Réglages attendus : vrai ×5, détecteur de la V3 (« Ancien (3.0) », pour ne changer que le cadrage et le pilote par rapport
- * aux sessions de référence), recentrage sur les surfeurs, balayage coupé. Le nouveau caméraman n'en fait pas partie : il se
- * coupe exprès pour comparer avec le pilote de la V3 (pastille séparée).
+ * aux sessions de référence), recentrage sur les surfeurs, balayage coupé. Le placement latéral n'en fait pas partie : il se
+ * coupe exprès pour comparer avec le pilote du 16/12 (pastille séparée).
  */
 object TrialSetup {
 
@@ -33,9 +33,9 @@ object TrialSetup {
         gimbal(context).edit().putBoolean("recentrage", true).putBoolean("balayage", false).apply()
     }
 
-    fun cameramanOn(context: Context) = gimbal(context).getBoolean("cameraman16", true)
+    fun cameramanOn(context: Context) = gimbal(context).getBoolean("codexPlacement", true)
 
-    fun setCameraman(context: Context, on: Boolean) = gimbal(context).edit().putBoolean("cameraman16", on).apply()
+    fun setCameraman(context: Context, on: Boolean) = gimbal(context).edit().putBoolean("codexPlacement", on).apply()
 
     /** Une fois, à l'installation de cette version : tout est déjà réglé pour l'essai. */
     fun applyOnce(context: Context) {

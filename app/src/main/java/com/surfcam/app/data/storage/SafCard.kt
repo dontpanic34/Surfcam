@@ -81,7 +81,7 @@ object SafCard {
         return null
     }
 
-    /** Dossier [relativePath] (ex. « Movies/SurfCam/Rejets ») sous la racine choisie, créé au besoin. */
+    /** Dossier [relativePath] (ex. « Movies/CodexSurfCam/Rejets ») sous la racine choisie, créé au besoin. */
     fun folder(c: Context, relativePath: String): Uri? {
         var dir = rootDoc(c) ?: return null
         for (part in relativePath.split('/').filter { it.isNotBlank() }) {
@@ -104,7 +104,7 @@ object SafCard {
     fun testWrite(c: Context): String? {
         if (!hasPermission(c)) return "Dossier de la carte pas encore choisi (Réglages → Choisir la carte USB)."
         if (!isReady(c)) return "La carte USB n'est pas branchée ou pas montée."
-        val dir = folder(c, "Movies/SurfCam") ?: return "Impossible de créer le dossier SurfCam sur la carte."
+        val dir = folder(c, "Movies/CodexSurfCam") ?: return "Impossible de créer le dossier SurfCam sur la carte."
         var test: Uri? = null
         return try {
             test = DocumentsContract.createDocument(c.contentResolver, dir, "application/octet-stream", "surfcam-test.tmp")

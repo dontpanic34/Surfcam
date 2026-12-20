@@ -10,8 +10,8 @@ import com.surfcam.app.domain.naming.VideoNaming
 
 /**
  * Range les fichiers SurfCam arrivés ailleurs sur le téléphone (transfert depuis un autre téléphone, copie à la main…) là où
- * l'appli les cherche : vidéos dans Movies/SurfCam (rejets dans Movies/SurfCam/Rejets), rapports et journaux dans
- * Téléchargements/SurfCam. On les reconnaît à leur nom (« 2026-12-09 13h56 - Vague 3.mp4 », « … - Session - partie 02 »,
+ * l'appli les cherche : vidéos dans Movies/CodexSurfCam (rejets dans Movies/CodexSurfCam/Rejets), rapports et journaux dans
+ * Téléchargements/CodexSurfCam. On les reconnaît à leur nom (« 2026-12-09 13h56 - Vague 3.mp4 », « … - Session - partie 02 »,
  * « … - Large - partie 05 », « … - Rejet 4 », « SurfCam-rapport-… »). Les vidéos sont DÉPLACÉES (rien n'est copié ni supprimé) ;
  * les rapports et journaux, invisibles pour l'appli tant qu'elle n'en est pas propriétaire, sont copiés depuis un dossier
  * choisi par l'utilisateur (l'original reste en place).
@@ -54,7 +54,9 @@ class Tidier(context: Context) {
                         if (c.getInt(4) != 0) continue
                         val kind = kindOf(name) ?: continue
                         val path = (c.getString(2) ?: "").trimEnd('/')
-                        val to = if (kind == "Rejets") "Movies/SurfCam/Rejets" else "Movies/SurfCam"
+                        // Ne jamais proposer de déplacer les prises des autres éditions de SurfCam.
+                        if (path.startsWith("Movies/SurfCam", ignoreCase = true)) continue
+                        val to = if (kind == "Rejets") "Movies/CodexSurfCam/Rejets" else "Movies/CodexSurfCam"
                         val size = c.getLong(3)
                         if (path.equals(to, ignoreCase = true)) { placed[name] = size; continue }
                         all += Found(ContentUris.withAppendedId(base, c.getLong(0)), name, size, path.ifEmpty { "(racine)" }, to, kind)
@@ -88,11 +90,11 @@ class Tidier(context: Context) {
     // ---- Rapports, journaux, notes : copiés depuis un dossier choisi ----
 
     private fun textDest(name: String): String? = when {
-        name.startsWith("SurfCam-journal-") -> "Download/SurfCam/Journaux"
+        name.startsWith("SurfCam-journal-") -> "Download/CodexSurfCam/Journaux"
         name.startsWith("SurfCam-rapport-") || name.startsWith("SurfCam-camera2-") || name.startsWith("SurfCam-index-") ||
-            name.startsWith("SurfCam-corrections-") || name.startsWith("SurfCam-diag") -> "Download/SurfCam/Rapports"
-        name.startsWith("SurfCam-note-") || name.startsWith("SurfCam-") -> "Download/SurfCam"
-        Regex("""^\d{4}-\d{2}-\d{2} \d{2}h\d{2} - (Vague|Rejet) \d+ - rapport\.txt$""").matches(name) -> "Download/SurfCam"
+            name.startsWith("SurfCam-corrections-") || name.startsWith("SurfCam-diag") -> "Download/CodexSurfCam/Rapports"
+        name.startsWith("SurfCam-note-") || name.startsWith("SurfCam-") -> "Download/CodexSurfCam"
+        Regex("""^\d{4}-\d{2}-\d{2} \d{2}h\d{2} - (Vague|Rejet) \d+ - rapport\.txt$""").matches(name) -> "Download/CodexSurfCam"
         else -> null
     }
 

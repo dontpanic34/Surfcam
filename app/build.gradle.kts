@@ -10,12 +10,12 @@ android {
     }
 
     defaultConfig {
-        // SurfCam 3 (refonte de l'interface) : identifiant distinct, elle s'installe à côté de SurfCam V2 sans la remplacer.
-        applicationId = "com.surfcam.app3"
+        // Version Codex installable à côté de SurfCam 3.
+        applicationId = "com.surfcam.codex"
         minSdk = 31
         targetSdk = 37
         versionCode = 1
-        versionName = "3.0.0"
+        versionName = "3.0.0-codex.1"
 
         // Le modèle d'analyse n'est fourni que pour les téléphones 64 bits (le Pixel en est un).
         ndk {

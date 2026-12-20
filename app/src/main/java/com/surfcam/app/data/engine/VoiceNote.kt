@@ -14,7 +14,7 @@ import java.util.Locale
 
 /**
  * Note vocale pour signaler un défaut en direct : enregistrée en AAC, repérée dans le rapport de session, puis copiée dans
- * Téléchargements/SurfCam pour être partagée avec le rapport.
+ * Téléchargements/CodexSurfCam pour être partagée avec le rapport.
  */
 object VoiceNote {
     private var recorder: MediaRecorder? = null
@@ -55,7 +55,7 @@ object VoiceNote {
         }
     }
 
-    /** Arrête la note et la copie dans Téléchargements/SurfCam. Renvoie son nom, ou null en cas d'échec. */
+    /** Arrête la note et la copie dans Téléchargements/CodexSurfCam. Renvoie son nom, ou null en cas d'échec. */
     @Synchronized
     fun stop(context: Context): String? {
         val r = recorder ?: return null
@@ -72,7 +72,7 @@ object VoiceNote {
             val values = ContentValues().apply {
                 put(MediaStore.MediaColumns.DISPLAY_NAME, name)
                 put(MediaStore.MediaColumns.MIME_TYPE, "audio/mp4")
-                put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/SurfCam")
+                put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/CodexSurfCam")
             }
             val uri = context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return null
             context.contentResolver.openOutputStream(uri)?.use { out -> f.inputStream().use { it.copyTo(out) } }

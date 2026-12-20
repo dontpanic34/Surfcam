@@ -48,7 +48,7 @@ private fun go(bytes: Long) = if (bytes >= 1_000_000_000L) "%.1f Go".format(byte
 
 /**
  * « Copier sur la carte USB » : copie TOUTE la journée de la session (vagues, rejets, plans larges, session complète, rapports,
- * journaux, notes) dans un dossier de la carte (Movies/SurfCam/<jour>/…), chaque fichier relu et comparé à l'original. Rien
+ * journaux, notes) dans un dossier de la carte (Movies/CodexSurfCam/<jour>/…), chaque fichier relu et comparé à l'original. Rien
  * n'est effacé pendant la copie. Quand tout est vérifié, l'appli PROPOSE de libérer la place sur le téléphone (vidéos
  * seulement, celles dont la copie est vérifiée sur la carte) ; les rapports et journaux restent. Ce qui est déjà sur la carte
  * n'est pas recopié. Les vidéos se lisent ensuite dans SurfCam depuis la carte.

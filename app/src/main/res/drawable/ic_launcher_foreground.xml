@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Icône de la version d'essai « vrai ×5 » : un gros « ×5 » dans les coins d'un viseur (au lieu de la vague de SurfCam 3),
-     pour la reconnaître même avec les icônes à thème d'Android, qui ne gardent que ce dessin. -->
+<!-- C dans un viseur pour distinguer Codex même avec les icônes monochromes. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
@@ -13,13 +12,8 @@
         android:pathData="M28,40 L28,32 L36,32 M72,32 L80,32 L80,40 M80,68 L80,76 L72,76 M36,76 L28,76 L28,68" />
     <path
         android:strokeColor="#0A151C"
-        android:strokeWidth="5"
-        android:strokeLineCap="round"
-        android:pathData="M35,47 L48,60 M48,47 L35,60" />
-    <path
-        android:strokeColor="#0A151C"
-        android:strokeWidth="5.5"
+        android:strokeWidth="7"
         android:strokeLineCap="round"
         android:strokeLineJoin="round"
-        android:pathData="M74,39 L58,39 L56,52 C60,49.5 67,49.5 71,53.5 C75,58 73.5,67 65,68.5 C60.5,69.2 57,67.5 55,65" />
+        android:pathData="M66,43 C56,33 38,39 38,54 C38,69 56,75 66,65" />
 </vector>

@@ -110,6 +110,8 @@ data class DirectorConfig(
     val sweepAfterUs: Long = 20_000_000,
     /** Balayage activé. Coupé par défaut depuis la session du 15/12/2026 : il a balayé ~15 min sans rien trouver au lieu de filmer le pic. */
     val sweep: Boolean = false,
+    /** Essai Codex en mode tout le monde. Désactivé par défaut pour les rejeux de référence. */
+    val sidePlacement: Boolean = false,
 )
 
 /** Ce que le pilote demande à l'appli pour cette image. */
@@ -163,6 +165,8 @@ class Director(
     /** Recentrage sur le groupe : depuis quand le centre est vide (µs), et la direction visée à la place du pic. */
     private var centreEmptySinceUs = Long.MIN_VALUE
     private var groupDeg: Double? = null
+    private val side = SidePlacement()
+    private var sideMoves = 0
     /** Dernière place vue (azimut) et instant, par piste : la mémoire du line-up. */
     private val lineup = HashMap<Int, Pair<Double, Long>>()
     /** Carte du line-up (azimut, instant) sur [DirectorConfig.lineupMapUs], et place d'attente qui en découle. */
@@ -267,6 +271,7 @@ class Director(
 
     private fun everyone(frame: Frame, tracks: List<Track>, heading: Double, ridingId: Int?, zoomLocked: Boolean): Command {
         val now = frame.timeUs
+        if (zoomLocked || !config.recenterOnGroup) side.reset()
         if (config.lineupMemoryUs > 0) {
             for (t in tracks) if (t.isVisibleAt(now)) lineup[t.id] = t.azimuthDeg to now
             lineup.entries.removeIf { now - it.value.second > config.lineupMemoryUs }
@@ -378,6 +383,18 @@ class Director(
                 }
             }
             val inCentre = visible.any { abs(it - heading) < config.recenterCentreFraction * hfov / 2 }
+            if (config.sidePlacement && sweepIndex < 0) {
+                // Les observations récentes protègent aussi un surfeur masqué. Seules les
+                // détections de cette image peuvent confirmer le groupe au bord.
+                val recent = lineup.values.filter { now - it.second <= 1_500_000L }.map { it.first }
+                val target = side.update(now, heading, hfov, seenNow.map { it.azimuthDeg }, recent)
+                if (target != null && abs(target - peak.peakDeg) <= config.recenterMaxDeg) {
+                    setGroup(target)
+                    centreEmptySinceUs = Long.MIN_VALUE
+                    sideMoves++
+                    return aimAt(now, heading, target, 0.0, hfov, GimbalStyle.REPOSITION, null, "Codex : marge latérale du groupe")
+                }
+            }
             when {
                 inCentre || visible.isEmpty() -> centreEmptySinceUs = Long.MIN_VALUE
                 centreEmptySinceUs == Long.MIN_VALUE -> centreEmptySinceUs = now
@@ -427,6 +444,7 @@ class Director(
         val share = if (waitUs > 0) 100.0 * framedUs / waitUs else 0.0
         return "surfeurs dans le cadre %.0f %% du temps d'attente (%.0f min sur %.0f) · %d replacement(s) sur le groupe · %d recherche(s), %d réussie(s)"
             .format(share, framedUs / 6e7, waitUs / 6e7, repositions, searches, searchesFound)
+            .plus(if (config.sidePlacement) " · $sideMoves correction(s) latérale(s) Codex" else "")
     }
 
     /** Part du temps d'attente avec un surfeur dans le cadre, de 0 à 1 (null tant qu'on n'a pas attendu). */

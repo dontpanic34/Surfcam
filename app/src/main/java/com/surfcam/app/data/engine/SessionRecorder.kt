@@ -97,7 +97,7 @@ class SessionRecorder(
     private fun closeWriter() {
         val saved = writer?.close()
         writer = null
-        if (saved != null) SdMover.enqueue(context, saved.uri, saved.name + ".mp4", currentFinalVolume, "Movies/SurfCam")
+        if (saved != null) SdMover.enqueue(context, saved.uri, saved.name + ".mp4", currentFinalVolume, "Movies/CodexSurfCam")
     }
 
     private companion object {

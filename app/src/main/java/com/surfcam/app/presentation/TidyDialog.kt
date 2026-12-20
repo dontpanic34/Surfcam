@@ -30,8 +30,8 @@ import kotlinx.coroutines.withContext
 
 /**
  * « Ranger des vidéos transférées » : retrouve les vidéos SurfCam arrivées ailleurs sur le téléphone (transfert depuis un
- * autre téléphone) et les remet dans Movies/SurfCam, d'après leur nom. Puis, au choix, copie les rapports et journaux d'un
- * dossier choisi vers Téléchargements/SurfCam. Rien n'est supprimé.
+ * autre téléphone) et les remet dans Movies/CodexSurfCam, d'après leur nom. Puis, au choix, copie les rapports et journaux d'un
+ * dossier choisi vers Téléchargements/CodexSurfCam. Rien n'est supprimé.
  */
 @Composable
 internal fun TidyDialog(onClose: () -> Unit) {
@@ -78,7 +78,7 @@ internal fun TidyDialog(onClose: () -> Unit) {
         textResult = "Recherche des rapports et journaux…"
         scope.launch {
             val (copied, skipped, failed) = withContext(Dispatchers.IO) { tidier.copyTexts(tree) }
-            textResult = "Rapports et journaux : $copied copié(s) dans Téléchargements/SurfCam" + (if (skipped > 0) ", $skipped déjà là" else "") +
+            textResult = "Rapports et journaux : $copied copié(s) dans Téléchargements/CodexSurfCam" + (if (skipped > 0) ", $skipped déjà là" else "") +
                 (if (failed.isNotEmpty()) ", ${failed.size} échec(s)" else "") + (if (copied + skipped + failed.size == 0) " (aucun trouvé dans ce dossier)" else "") + "."
             busy = false
         }
@@ -99,12 +99,12 @@ internal fun TidyDialog(onClose: () -> Unit) {
                             Text("• $kind : ${l.size} (${"%.1f".format(l.sumOf { it.size } / 1e9).replace('.', ',')} Go)")
                         }
                         Text("Où elles sont : " + s.toMove.groupBy { it.from }.entries.sortedByDescending { it.value.size }.take(4).joinToString(" · ") { "${it.key} (${it.value.size})" })
-                        Text("Elles seront déplacées (pas copiées, rien n'est supprimé) dans Movies/SurfCam, les rejets dans Movies/SurfCam/Rejets. L'appli les classe ensuite d'elle-même en vagues, sessions et plans larges d'après leur nom.")
+                        Text("Elles seront déplacées (pas copiées, rien n'est supprimé) dans Movies/CodexSurfCam, les rejets dans Movies/CodexSurfCam/Rejets. L'appli les classe ensuite d'elle-même en vagues, sessions et plans larges d'après leur nom.")
                     }
                     if (s.duplicates > 0) Text("${s.duplicates} doublon(s) (même nom, déjà rangé ou en double) laissé(s) en place.")
                 }
                 result?.let { Text(it, fontWeight = FontWeight.SemiBold) }
-                Text("Rapports et journaux (facultatif) : choisis le dossier où ton appli de transfert les a mis ; ils seront copiés dans Téléchargements/SurfCam.")
+                Text("Rapports et journaux (facultatif) : choisis le dossier où ton appli de transfert les a mis ; ils seront copiés dans Téléchargements/CodexSurfCam.")
                 textResult?.let { Text(it, fontWeight = FontWeight.SemiBold) }
             }
         },

@@ -1480,41 +1480,34 @@ class RecordingEngine(private val context: Context) {
     private var lastBrainState = ""
     private var journalFile: java.io.File? = null
 
-    /** Copie le journal de capteurs dans Téléchargements/SurfCam/Journaux, pour l'envoyer et rejouer la session sur ordinateur. */
+    /** Copie le journal de capteurs dans Téléchargements/CodexSurfCam/Journaux, pour l'envoyer et rejouer la session sur ordinateur. */
     private fun exportJournal(file: java.io.File, remember: Boolean = true) {
         try {
             val values = android.content.ContentValues().apply {
                 put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, file.name)
                 put(android.provider.MediaStore.MediaColumns.MIME_TYPE, "text/plain")
-                put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, android.os.Environment.DIRECTORY_DOWNLOADS + "/SurfCam/Journaux")
+                put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, android.os.Environment.DIRECTORY_DOWNLOADS + "/CodexSurfCam/Journaux")
             }
             val uri = context.contentResolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return
             context.contentResolver.openOutputStream(uri)?.use { out -> file.inputStream().use { it.copyTo(out) } }
             if (remember) context.getSharedPreferences("rapport", Context.MODE_PRIVATE).edit().putString("journalUri", uri.toString()).apply()
-            SessionLog.ev("journal", "${if (remember) "journal de capteurs" else "fichier de diagnostic"} copié dans Téléchargements/SurfCam/Journaux/${file.name} (${file.length() / 1024} Ko)")
+            SessionLog.ev("journal", "${if (remember) "journal de capteurs" else "fichier de diagnostic"} copié dans Téléchargements/CodexSurfCam/Journaux/${file.name} (${file.length() / 1024} Ko)")
         } catch (e: Exception) {
             SessionLog.ev("journal", "copie du journal impossible : ${e.message}")
         }
     }
 
-    /**
-     * Réglage du pilote. « Nouveau caméraman » (16/12/2026, activé par défaut, coupable dans la carte du gimbal) : mémoire des
-     * surfeurs cachés par une vague (15 s), replacement sur le groupe après 10 s au lieu de 20, carte du line-up sur 5 min (place
-     * d'attente et retour après une vague), recherche d'abord là où les surfeurs attendaient. Coupé : le pilote de la V3.
-     */
+    /** Même pilote du 16/12 dans les deux cas. Seul le placement latéral change. */
     private fun directorConfig(): com.surfcam.core.director.DirectorConfig {
         val gp = context.getSharedPreferences("gimbal", Context.MODE_PRIVATE)
-        val base = com.surfcam.core.director.DirectorConfig(
+        val cfg = com.surfcam.core.director.DirectorConfig(
             searchZoom = (watchZoom ?: TELE_ZOOM).toDouble(),
             recenterOnGroup = gp.getBoolean("recentrage", true),
             sweep = gp.getBoolean("balayage", false),
+            sidePlacement = gp.getBoolean("codexPlacement", true),
         )
-        val cfg = if (gp.getBoolean("cameraman16", true)) base
-            else base.copy(lineupMemoryUs = 0, recenterAfterUs = 20_000_000, lineupReturn = false, smartSearch = false)
-        SessionLog.ev("pilote", if (gp.getBoolean("cameraman16", true))
-            "NOUVEAU CAMÉRAMAN : surfeurs cachés gardés %d s · replacement après %d s · carte du line-up %d min · recherche à la place du line-up · balayage %s · recentrage %s"
-                .format(cfg.lineupMemoryUs / 1_000_000, cfg.recenterAfterUs / 1_000_000, cfg.lineupMapUs / 60_000_000, if (cfg.sweep) "oui" else "non", if (cfg.recenterOnGroup) "oui" else "non")
-            else "pilote de la V3 (nouveau caméraman coupé) · balayage %s · recentrage %s".format(if (cfg.sweep) "oui" else "non", if (cfg.recenterOnGroup) "oui" else "non"))
+        val mode = if (cfg.sidePlacement) "Codex côtés" else "référence 16/12"
+        SessionLog.ev("pilote", "SurfCam Codex 1 · $mode · recentrage ${cfg.recenterOnGroup} · balayage ${cfg.sweep}")
         return cfg
     }
 

@@ -43,7 +43,7 @@ class ClipCutter(private val context: Context) {
         val values = ContentValues().apply {
             put(MediaStore.Video.Media.DISPLAY_NAME, displayName)
             put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
-            put(MediaStore.Video.Media.RELATIVE_PATH, "Movies/SurfCam")
+            put(MediaStore.Video.Media.RELATIVE_PATH, "Movies/CodexSurfCam")
             put(MediaStore.Video.Media.IS_PENDING, 1)
         }
         val uri = resolver.insert(StorageTarget.videoUri(StorageTarget.PHONE), values) ?: return "Création du fichier impossible"

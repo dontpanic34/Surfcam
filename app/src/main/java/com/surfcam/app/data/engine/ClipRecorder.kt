@@ -157,13 +157,13 @@ class ClipRecorder(
                     if (discard && keepRejected) {
                         val kept = w.close(true, VideoNaming.rejectName(currentStartedAtMs, ++rejectCounter))
                         if (kept != null) {
-                            SdMover.enqueue(context, kept.uri, kept.name + ".mp4", currentFinalVolume, "Movies/SurfCam/Rejets")
+                            SdMover.enqueue(context, kept.uri, kept.name + ".mp4", currentFinalVolume, "Movies/CodexSurfCam/Rejets")
                             onRejected(kept)
                         }
                         onResult(null, null)
                     } else {
                         val saved = w.close(discard)
-                        if (saved != null) SdMover.enqueue(context, saved.uri, saved.name + ".mp4", currentFinalVolume, "Movies/SurfCam")
+                        if (saved != null) SdMover.enqueue(context, saved.uri, saved.name + ".mp4", currentFinalVolume, "Movies/CodexSurfCam")
                         onResult(saved, null)
                     }
                 } catch (e: Exception) {

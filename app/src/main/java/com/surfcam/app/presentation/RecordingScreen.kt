@@ -378,7 +378,7 @@ private fun Viewfinder(engine: RecordingEngine, state: EngineState, hasCamera: B
                 ) { Text("‹", color = SurfColors.Foam, fontSize = 24.sp, fontWeight = FontWeight.Bold) }
             }
             if (!running && state.phase == Phase.PREVIEW) {
-                // Pastilles de l'essai : tout est-il réglé ? (un toucher corrige) · caméraman nouveau ou V3 (un toucher bascule).
+                // Pastilles de l'essai : tout est-il réglé ? (un toucher corrige) · placement Codex ou référence (un toucher bascule).
                 val ctx = LocalContext.current
                 var tick by remember { mutableStateOf(0) }
                 LaunchedEffect(Unit) { com.surfcam.app.data.engine.TrialSetup.applyOnce(ctx); tick++ }
@@ -391,7 +391,7 @@ private fun Viewfinder(engine: RecordingEngine, state: EngineState, hasCamera: B
                 )
                 val camOn = remember(tick) { com.surfcam.app.data.engine.TrialSetup.cameramanOn(ctx) }
                 InfoChip(
-                    if (camOn) "Caméraman : nouveau" else "Caméraman : V3",
+                    if (camOn) "Codex · côtés" else "Référence · 16/12",
                     if (camOn) SurfColors.Aqua else SurfColors.Muted,
                     Modifier.clickable { com.surfcam.app.data.engine.TrialSetup.setCameraman(ctx, !camOn); tick++ },
                 )

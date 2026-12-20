@@ -81,7 +81,7 @@ class StorageTarget(context: Context) {
         val values = android.content.ContentValues().apply {
             put(MediaStore.Video.Media.DISPLAY_NAME, "surfcam-test.mp4")
             put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
-            put(MediaStore.Video.Media.RELATIVE_PATH, "Movies/SurfCam")
+            put(MediaStore.Video.Media.RELATIVE_PATH, "Movies/CodexSurfCam")
             put(MediaStore.Video.Media.IS_PENDING, 1)
         }
         var uri: Uri? = null

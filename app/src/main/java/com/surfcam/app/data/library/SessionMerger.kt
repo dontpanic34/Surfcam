@@ -165,7 +165,7 @@ class SessionMerger(private val context: Context) {
         resolver.insert(StorageTarget.videoUri(StorageTarget.PHONE), ContentValues().apply {
             put(MediaStore.Video.Media.DISPLAY_NAME, displayName)
             put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
-            put(MediaStore.Video.Media.RELATIVE_PATH, "Movies/SurfCam")
+            put(MediaStore.Video.Media.RELATIVE_PATH, "Movies/CodexSurfCam")
         })
     } catch (_: Exception) {
         null

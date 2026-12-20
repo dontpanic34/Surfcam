@@ -171,19 +171,19 @@ fun GimbalCard() {
             }
             androidx.compose.material3.Switch(checked = waitAtPeak, onCheckedChange = { waitAtPeak = it; prefs.edit().putBoolean("waitAtPeak", it).apply() })
         }
-        var cameraman by remember { mutableStateOf(prefs.getBoolean("cameraman16", true)) }
+        var cameraman by remember { mutableStateOf(prefs.getBoolean("codexPlacement", true)) }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Column(Modifier.weight(1f)) {
-                Text("Nouveau caméraman (16/12)", color = SurfColors.Foam, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                Text("Garde en mémoire les surfeurs cachés par une vague, se replace sur le groupe après 10 s, retient où ils attendent (5 min) et y revient après une vague ou quand il ne voit plus personne. Coupé : le pilote de la V3.", color = SurfColors.Muted, fontSize = 11.sp)
+                Text("Codex · placement latéral", color = SurfColors.Foam, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                Text("En mode Tout le monde, laisse de la marge à un groupe proche du bord même si un surfeur reste au centre. Nécessite le recentrage. Désactive pour comparer avec le pilote du 16/12.", color = SurfColors.Muted, fontSize = 11.sp)
             }
-            androidx.compose.material3.Switch(checked = cameraman, onCheckedChange = { cameraman = it; prefs.edit().putBoolean("cameraman16", it).apply() })
+            androidx.compose.material3.Switch(checked = cameraman, onCheckedChange = { cameraman = it; prefs.edit().putBoolean("codexPlacement", it).apply() })
         }
         var recenter by remember { mutableStateOf(prefs.getBoolean("recentrage", true)) }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Column(Modifier.weight(1f)) {
                 Text("Recentrer sur les surfeurs", color = SurfColors.Foam, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                Text("Entre deux vagues, si personne n'est au centre depuis 10 s (20 s avec le pilote de la V3) mais que des surfeurs sont sur les côtés, le gimbal se décale vers eux (25° au plus du pic).", color = SurfColors.Muted, fontSize = 11.sp)
+                Text("Entre deux vagues, si le centre reste vide pendant 10 s, le gimbal se décale vers les surfeurs visibles sur les côtés (25° au plus du pic).", color = SurfColors.Muted, fontSize = 11.sp)
             }
             androidx.compose.material3.Switch(checked = recenter, onCheckedChange = { recenter = it; prefs.edit().putBoolean("recentrage", it).apply() })
         }

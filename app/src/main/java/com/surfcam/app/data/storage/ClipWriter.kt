@@ -14,7 +14,7 @@ import java.nio.ByteBuffer
 data class SavedClip(val name: String, val durationSec: Float, val sizeBytes: Long, val uri: android.net.Uri? = null)
 
 /**
- * Écrit des images déjà encodées dans un MP4, sans réencoder, dans Movies/SurfCam (visible dans la galerie).
+ * Écrit des images déjà encodées dans un MP4, sans réencoder, dans Movies/CodexSurfCam (visible dans la galerie).
  * Le premier échantillon écrit doit être une image clé ; les échantillons dont l'horodatage ne progresse pas sont ignorés.
  */
 class ClipWriter(
@@ -42,7 +42,7 @@ class ClipWriter(
         val values = ContentValues().apply {
             put(MediaStore.Video.Media.DISPLAY_NAME, name)
             put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
-            put(MediaStore.Video.Media.RELATIVE_PATH, "Movies/SurfCam")
+            put(MediaStore.Video.Media.RELATIVE_PATH, "Movies/CodexSurfCam")
             put(MediaStore.Video.Media.IS_PENDING, 1)
         }
         uri = resolver.insert(StorageTarget.videoUri(volume), values)
@@ -88,7 +88,7 @@ class ClipWriter(
             // Clip rejeté mais gardé : rangé à part sous un autre nom, que l'utilisateur pourra récupérer.
             val moved = ContentValues().apply {
                 put(MediaStore.Video.Media.DISPLAY_NAME, "$rejectedAs.mp4")
-                put(MediaStore.Video.Media.RELATIVE_PATH, "Movies/SurfCam/Rejets")
+                put(MediaStore.Video.Media.RELATIVE_PATH, "Movies/CodexSurfCam/Rejets")
                 put(MediaStore.Video.Media.IS_PENDING, 0)
             }
             return try {

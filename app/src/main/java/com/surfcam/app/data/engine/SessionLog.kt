@@ -14,7 +14,7 @@ import java.util.Locale
 
 /**
  * Rapport de session pour le débogage : une ligne par événement avec l'heure réelle (à comparer à celle des vidéos) et le
- * temps écoulé depuis le départ. Écrit au fil de l'eau (survit à un plantage), puis copié dans Téléchargements/SurfCam à
+ * temps écoulé depuis le départ. Écrit au fil de l'eau (survit à un plantage), puis copié dans Téléchargements/CodexSurfCam à
  * l'arrêt. L'utilisateur envoie ce fichier avec les vidéos : on y lit ce que l'appli voyait et décidait.
  */
 object SessionLog {
@@ -61,7 +61,7 @@ object SessionLog {
         }
     }
 
-    /** Termine le rapport et en met une copie dans Téléchargements/SurfCam, que l'utilisateur peut partager. */
+    /** Termine le rapport et en met une copie dans Téléchargements/CodexSurfCam, que l'utilisateur peut partager. */
     @Synchronized
     fun end(context: Context) {
         val f = file ?: return
@@ -71,7 +71,7 @@ object SessionLog {
             val values = ContentValues().apply {
                 put(MediaStore.MediaColumns.DISPLAY_NAME, name)
                 put(MediaStore.MediaColumns.MIME_TYPE, "text/plain")
-                put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/SurfCam")
+                put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/CodexSurfCam")
             }
             val uri = context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return
             context.contentResolver.openOutputStream(uri)?.use { out -> f.inputStream().use { it.copyTo(out) } }
@@ -100,7 +100,7 @@ object SessionLog {
     /**
      * À l'enregistrement d'un clip : un petit rapport du même nom, avec seulement les lignes de la session qui
      * correspondent à ce clip (de quelques secondes avant son début à juste après sa fin). Mis dans
-     * Téléchargements/SurfCam/Rapports, à côté des autres rapports.
+     * Téléchargements/CodexSurfCam/Rapports, à côté des autres rapports.
      */
     @Synchronized
     fun clipSaved(context: Context, clipName: String, durationSec: Float) {
@@ -119,7 +119,7 @@ object SessionLog {
             val values = ContentValues().apply {
                 put(MediaStore.MediaColumns.DISPLAY_NAME, display)
                 put(MediaStore.MediaColumns.MIME_TYPE, "text/plain")
-                put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/SurfCam/Rapports")
+                put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/CodexSurfCam/Rapports")
             }
             val uri = context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return
             context.contentResolver.openOutputStream(uri)?.use { it.write(body.toByteArray()) }
@@ -166,7 +166,7 @@ object SessionLog {
             val values = ContentValues().apply {
                 put(MediaStore.MediaColumns.DISPLAY_NAME, newName.removeSuffix(".mp4") + " - rapport.txt")
                 put(MediaStore.MediaColumns.MIME_TYPE, "text/plain")
-                put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/SurfCam/Rapports")
+                put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/CodexSurfCam/Rapports")
             }
             val uri = context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return
             context.contentResolver.openOutputStream(uri)?.use { it.write(body.toByteArray()) }

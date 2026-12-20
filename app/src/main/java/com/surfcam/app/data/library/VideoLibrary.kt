@@ -36,7 +36,7 @@ data class LibraryVideo(
     val key: String get() = "$volume:$id"
 }
 
-/** Liste les vidéos du dossier Movies/SurfCam sur tous les supports, y compris celles qui ne sont pas encore terminées. */
+/** Liste les vidéos du dossier Movies/CodexSurfCam sur tous les supports, y compris celles qui ne sont pas encore terminées. */
 class VideoLibrary(context: Context) {
 
     private companion object {
@@ -64,7 +64,7 @@ class VideoLibrary(context: Context) {
         )
         val args = Bundle().apply {
             putString(ContentResolver.QUERY_ARG_SQL_SELECTION, "${MediaStore.Video.Media.RELATIVE_PATH} LIKE ?")
-            putStringArray(ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS, arrayOf("Movies/SurfCam%"))
+            putStringArray(ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS, arrayOf("Movies/CodexSurfCam/%"))
             putStringArray(ContentResolver.QUERY_ARG_SORT_COLUMNS, arrayOf(MediaStore.Video.Media.DATE_MODIFIED))
             putInt(ContentResolver.QUERY_ARG_SORT_DIRECTION, ContentResolver.QUERY_SORT_DIRECTION_DESCENDING)
             putInt(MediaStore.QUERY_ARG_MATCH_PENDING, MediaStore.MATCH_INCLUDE)
@@ -117,12 +117,12 @@ class VideoLibrary(context: Context) {
         null
     }
 
-    /** Range un fichier produit par l'app dans les vidéos du téléphone (Movies/SurfCam) sous le nom [displayName] (avec .mp4). */
+    /** Range un fichier produit par l'app dans les vidéos du téléphone (Movies/CodexSurfCam) sous le nom [displayName] (avec .mp4). */
     fun importFile(file: java.io.File, displayName: String): Boolean {
         val values = ContentValues().apply {
             put(MediaStore.Video.Media.DISPLAY_NAME, displayName)
             put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
-            put(MediaStore.Video.Media.RELATIVE_PATH, "Movies/SurfCam")
+            put(MediaStore.Video.Media.RELATIVE_PATH, "Movies/CodexSurfCam")
             put(MediaStore.Video.Media.IS_PENDING, 1)
         }
         val target = resolver.insert(StorageTarget.videoUri(StorageTarget.PHONE), values) ?: return false
@@ -137,14 +137,14 @@ class VideoLibrary(context: Context) {
     }
 
     /**
-     * Copie une vidéo d'un support externe vers le téléphone (dossier Movies/SurfCam). L'original reste en place.
+     * Copie une vidéo d'un support externe vers le téléphone (dossier Movies/CodexSurfCam). L'original reste en place.
      * [onProgress] reçoit une valeur de 0 à 1. Renvoie false si la copie a échoué : le fichier partiel est alors supprimé.
      */
     fun copyToPhone(video: LibraryVideo, onProgress: (Float) -> Unit): Boolean {
         val values = ContentValues().apply {
             put(MediaStore.Video.Media.DISPLAY_NAME, video.name)
             put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
-            put(MediaStore.Video.Media.RELATIVE_PATH, "Movies/SurfCam")
+            put(MediaStore.Video.Media.RELATIVE_PATH, "Movies/CodexSurfCam")
             put(MediaStore.Video.Media.IS_PENDING, 1)
         }
         val target = resolver.insert(StorageTarget.videoUri(StorageTarget.PHONE), values) ?: return false
@@ -179,11 +179,11 @@ class VideoLibrary(context: Context) {
         var number = 1
         while (VideoNaming.clipName(start, number) in taken) number++
         val name = VideoNaming.clipName(start, number)
-        if (video.volume == SafCard.VOLUME) return if (moveSaf(video, "Movies/SurfCam", "$name.mp4")) name else null
+        if (video.volume == SafCard.VOLUME) return if (moveSaf(video, "Movies/CodexSurfCam", "$name.mp4")) name else null
         return try {
             val values = ContentValues().apply {
                 put(MediaStore.Video.Media.DISPLAY_NAME, "$name.mp4")
-                put(MediaStore.Video.Media.RELATIVE_PATH, "Movies/SurfCam")
+                put(MediaStore.Video.Media.RELATIVE_PATH, "Movies/CodexSurfCam")
             }
             if (resolver.update(video.uri, values, null, null) > 0) name else null
         } catch (_: Exception) {
@@ -198,11 +198,11 @@ class VideoLibrary(context: Context) {
         var number = 1
         while (VideoNaming.rejectName(start, number) in taken) number++
         val name = VideoNaming.rejectName(start, number)
-        if (video.volume == SafCard.VOLUME) return if (moveSaf(video, "Movies/SurfCam/Rejets", "$name.mp4")) name else null
+        if (video.volume == SafCard.VOLUME) return if (moveSaf(video, "Movies/CodexSurfCam/Rejets", "$name.mp4")) name else null
         return try {
             val values = ContentValues().apply {
                 put(MediaStore.Video.Media.DISPLAY_NAME, "$name.mp4")
-                put(MediaStore.Video.Media.RELATIVE_PATH, "Movies/SurfCam/Rejets")
+                put(MediaStore.Video.Media.RELATIVE_PATH, "Movies/CodexSurfCam/Rejets")
             }
             if (resolver.update(video.uri, values, null, null) > 0) name else null
         } catch (_: Exception) {
@@ -210,7 +210,7 @@ class VideoLibrary(context: Context) {
         }
     }
 
-    // ---- Carte USB (SAF) : invisible pour MediaStore, on lit directement ses dossiers Movies/SurfCam et Movies/SurfCam/Rejets.
+    // ---- Carte USB (SAF) : invisible pour MediaStore, on lit directement ses dossiers Movies/CodexSurfCam et Movies/CodexSurfCam/Rejets.
 
     private fun listSaf(label: String): List<LibraryVideo> {
         val tree = SafCard.treeUri(appContext) ?: return emptyList()
@@ -219,7 +219,7 @@ class VideoLibrary(context: Context) {
             DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME,
             DocumentsContract.Document.COLUMN_LAST_MODIFIED, DocumentsContract.Document.COLUMN_SIZE, DocumentsContract.Document.COLUMN_MIME_TYPE,
         )
-        // Movies/SurfCam et tous ses sous-dossiers (un dossier par jour et par famille : Movies/SurfCam/2026-12-14/Vagues…).
+        // Movies/CodexSurfCam et tous ses sous-dossiers (un dossier par jour et par famille : Movies/CodexSurfCam/2026-12-14/Vagues…).
         fun walk(dir: Uri, depth: Int) {
             val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, DocumentsContract.getDocumentId(dir))
             try {
@@ -245,7 +245,7 @@ class VideoLibrary(context: Context) {
                 // Carte retirée pendant la lecture : elle réapparaîtra au prochain passage.
             }
         }
-        walk(SafCard.existingFolder(appContext, "Movies/SurfCam") ?: return emptyList(), 0)
+        walk(SafCard.existingFolder(appContext, "Movies/CodexSurfCam") ?: return emptyList(), 0)
         return out
     }
 
@@ -272,7 +272,7 @@ class VideoLibrary(context: Context) {
     /** Déplace un fichier de la carte vers [path] sous le nom [newName] ; rien n'est supprimé. */
     private fun moveSaf(video: LibraryVideo, path: String, newName: String): Boolean = try {
         val target = SafCard.folder(appContext, path)!!
-        val parent = SafCard.existingFolder(appContext, if (VideoNaming.isReject(video.name)) "Movies/SurfCam/Rejets" else "Movies/SurfCam")
+        val parent = SafCard.existingFolder(appContext, if (VideoNaming.isReject(video.name)) "Movies/CodexSurfCam/Rejets" else "Movies/CodexSurfCam")
         val moved = if (parent != null && DocumentsContract.getDocumentId(parent) != DocumentsContract.getDocumentId(target))
             DocumentsContract.moveDocument(resolver, video.uri, parent, target)!! else video.uri
         DocumentsContract.renameDocument(resolver, moved, newName) != null || video.name == newName

@@ -170,7 +170,7 @@ object StorageDiag {
         val values = ContentValues().apply {
             put(MediaStore.Video.Media.DISPLAY_NAME, "surfcam-diag.mp4")
             put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
-            put(MediaStore.Video.Media.RELATIVE_PATH, "Movies/SurfCam")
+            put(MediaStore.Video.Media.RELATIVE_PATH, "Movies/CodexSurfCam")
             put(MediaStore.Video.Media.IS_PENDING, 1)
         }
         var uri: android.net.Uri? = null
