@@ -50,7 +50,7 @@ object TrialSetup {
         val p = context.getSharedPreferences("options", Context.MODE_PRIVATE)
         if (p.getBoolean("essaiCameramanV1", false)) return
         val store = OptionsStore(context)
-        store.save(apply(context, store.load()).copy(detector = DetectorMode.LEGACY))
+        store.save(apply(context, store.load()).copy(detector = DetectorMode.AUTO))
         setCameraman(context, true)
         p.edit().putBoolean("essaiCameramanV1", true).apply()
     }

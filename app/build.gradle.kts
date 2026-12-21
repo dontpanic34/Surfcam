@@ -14,8 +14,8 @@ android {
         applicationId = "com.surfcam.codex"
         minSdk = 31
         targetSdk = 37
-        versionCode = 3
-        versionName = "3.0.0-codex.3"
+        versionCode = 4
+        versionName = "3.0.0-codex.4"
 
         // Le modèle d'analyse n'est fourni que pour les téléphones 64 bits (le Pixel en est un).
         ndk {

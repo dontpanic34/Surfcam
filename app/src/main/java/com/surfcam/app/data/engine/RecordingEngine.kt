@@ -1510,7 +1510,7 @@ class RecordingEngine(private val context: Context) {
             autoPeak = auto,
         )
         val mode = if (auto) "Pic auto" else if (cfg.sidePlacement) "Codex 2" else "référence 16/12"
-        SessionLog.ev("pilote", "SurfCam Codex 3 · $mode · recentrage $recenter · balayage $sweep · clips seuls=${options.clipsOnly}")
+        SessionLog.ev("pilote", "SurfCam Codex 4 · $mode · recentrage $recenter · balayage $sweep · clips seuls=${options.clipsOnly}")
         return cfg
     }
 

@@ -249,7 +249,7 @@ fun HomeScreen(
                                 drawPath(p, SurfColors.OnAqua, style = Stroke(2.6.dp.toPx(), cap = StrokeCap.Round))
                             }
                         }
-                        Text("SurfCam Codex", color = SurfColors.Foam, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
+                        Text("SurfCam Codex 4", color = SurfColors.Foam, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
                     }
                     RoundButton(48.dp, onClick = { if (onOpenSettings != null) onOpenSettings() else showSettings = true }) { tint ->
                         drawCircle(tint, radius = 5.dp.toPx(), center = center, style = Stroke(3.dp.toPx()))

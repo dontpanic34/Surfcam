@@ -1,9 +1,27 @@
-# SurfCam Codex 3 · Pic auto
+# SurfCam Codex 4 · Détection automatique
 
 Cette édition expérimentale reprend le commit `192b50e`. Son identifiant Android est
 `com.surfcam.codex`. Les vidéos vont dans `Movies/CodexSurfCam` et les rapports dans
 `Download/CodexSurfCam`. Les autorisations et réglages sont propres à cette installation.
 Éviter le rangement global des vidéos depuis les anciennes éditions pendant la comparaison.
+
+## Détection automatique
+
+Vérifier **Détecteur · Auto** dans les réglages. Le mode Auto est sélectionné
+à la première installation et à la mise à jour si le mode Ancien était actif.
+Les autres choix manuels sont conservés. Le détecteur reste indépendant de
+la pastille Pic auto, qui commande le placement de la nacelle.
+
+Chaque nouvelle session commence avec YOLO26s. Si cinq des sept derniers
+intervalles entre images analysées dépassent 667 ms environ, l'application
+passe à YOLO11n dès qu'il n'y a plus de départ possible ni de clip ouvert.
+Elle conserve alors YOLO11n jusqu'à la fin de la session. Une limitation
+volontaire de la cadence suspend la mesure. L'aperçu a sa propre mesure.
+
+Le nom du modèle actif apparaît en attente et dans le diagnostic. Le rapport
+indique le changement et l'intervalle médian. Pour comparer à terre, laisser
+tourner au moins dix minutes en gardant la même qualité et le même cadrage.
+Les modes Précis seul et Rapide seul permettent de forcer chaque modèle.
 
 ## Filmer automatiquement
 
@@ -43,8 +61,8 @@ désactiver « Vrai ×5 » et vérifier le champ de 9° (6), puis réactiver le 
 
 ## Comparaison
 
-Toucher **Pic auto** avant de démarrer pour passer à **Codex 2** (placement
-latéral), puis **Réf. V3** (pilote du 16 décembre), puis revenir à **Pic auto**.
+Toucher **Pic auto** avant de démarrer pour passer à **Côtés** (placement
+latéral), puis **Réf. 16/12** (pilote du 16 décembre), puis revenir à **Pic auto**.
 Cette bascule ne change pas le mode de stockage. Les trois modes reprennent
 le même détecteur de vagues. Le simulateur compare les deux pilotes Codex
 sur les mêmes départs avec un champ proche de 18°, 1,5 analyse par seconde

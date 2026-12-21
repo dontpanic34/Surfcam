@@ -402,7 +402,7 @@ private fun Viewfinder(
                     Modifier.clickable(enabled = !ready) { onOptionsChange(TrialSetup.apply(ctx, options)); tick++ },
                 )
                 InfoChip(
-                    if (auto) "Pic auto" else if (sides) "Codex 2" else "Réf. V3",
+                    if (auto) "Pic auto" else if (sides) "Côtés" else "Réf. 16/12",
                     if (auto) SurfColors.Aqua else SurfColors.Muted,
                     Modifier.clickable { onOptionsChange(TrialSetup.next(ctx, options)); tick++ },
                 )
@@ -808,7 +808,7 @@ private fun statusPill(state: EngineState): Pair<String, Color> = when (state.ph
         state.analysisStatus == "Chargement du modèle…" -> "Chargement de la détection" to SurfColors.Warn
         state.analysisReceived == 0 -> "Aucune image reçue" to SurfColors.Warn
         state.analysis == null -> "Détection prête" to SurfColors.Warn
-        else -> "Aucune vague détectée" to SurfColors.Ok
+        else -> "En attente · ${state.analysis.model}" to SurfColors.Ok
     }
 }
 
@@ -1333,7 +1333,7 @@ private fun DiagnosticSection(state: EngineState) {
                 }
             }
             Text(
-                "${snapshot.frames} analysées · ${snapshot.personsInFrame} personne(s) · confiance max %.2f · ${snapshot.inferenceMs} ms · écart d'horloge ${snapshot.clockOffsetMs} ms"
+                "${snapshot.model} · ${snapshot.frames} analysées · ${snapshot.personsInFrame} personne(s) · confiance max %.2f · ${snapshot.inferenceMs} ms · écart d'horloge ${snapshot.clockOffsetMs} ms"
                     .format(snapshot.bestConfidence),
                 color = SurfColors.Muted,
                 fontSize = 11.sp,

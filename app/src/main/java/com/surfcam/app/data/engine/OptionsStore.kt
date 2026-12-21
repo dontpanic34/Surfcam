@@ -27,6 +27,14 @@ class OptionsStore(context: Context) {
         if (!prefs.getBoolean("trueFiveV1", false)) {
             prefs.edit().putBoolean("trueFive", true).putString("detector", DetectorMode.PRECISE.name).putBoolean("trueFiveV1", true).apply()
         }
+        // Remplacer l'ancien préréglage une seule fois sans écraser un choix rapide, précis ou duo.
+        if (!prefs.getBoolean("codex4Auto", false)) {
+            val edit = prefs.edit()
+            if (prefs.getString("detector", null) == DetectorMode.LEGACY.name) {
+                edit.putString("detector", DetectorMode.AUTO.name)
+            }
+            edit.putBoolean("codex4Auto", true).apply()
+        }
         return SessionOptions(
             fullSession = prefs.getBoolean("fullSession", d.fullSession),
             storage = prefs.getString("storage", d.storage) ?: d.storage,

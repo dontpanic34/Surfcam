@@ -57,7 +57,7 @@ data class SessionOptions(
      * vagues), « deux modèles » en retrouve 16 et « rapide seul » 17, contre 18 pour l'ancien. YOLO26s en trouverait 20, mais
      * seulement s'il tournait aussi vite que l'ancien. Les deux autres choix servent à mesurer leur vitesse sur le téléphone.
      */
-    val detector: DetectorMode = DetectorMode.LEGACY,
+    val detector: DetectorMode = DetectorMode.AUTO,
     /**
      * Vrai ×5 (à l'essai) : tout le capteur du téléobjectif (champ ≈ 18°) au lieu de son centre recadré (≈ 9°, un « ×10 »).
      * Les surfeurs restent plus longtemps dans l'image, mais y sont deux fois plus petits : à utiliser avec YOLO26s (banc du
@@ -103,6 +103,10 @@ enum class Subject { EVERYONE, ME }
  * 63 %, YOLO11n 78 %, YOLO26s 90 % ; YOLO26s demande environ 1,5 fois plus de calcul que YOLOv8n, YOLO11n un peu moins.
  */
 enum class DetectorMode(val title: String, val detail: String, val watchAsset: String, val rideAsset: String) {
+    AUTO(
+        "Auto", "YOLO26s puis YOLO11n si la cadence descend durablement sous 1,5 image/s. Bascule entre deux vagues.",
+        com.surfcam.app.data.analysis.OnnxPersonDetector.PRECISE_ASSET, com.surfcam.app.data.analysis.OnnxPersonDetector.FAST_ASSET,
+    ),
     /** Le précis guette les départs (le clip garde de toute façon les 5 s d'avant), le rapide suit la vague. */
     DUO(
         "Deux modèles", "YOLO26s (précis) guette les départs, YOLO11n (rapide) suit la vague",

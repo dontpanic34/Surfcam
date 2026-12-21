@@ -179,6 +179,7 @@ class AnalysisPipeline(
     // Garde de vitesse (fil d'analyse seulement) : si le modèle de guet est trop lent sur ce téléphone, le rapide le remplace
     // pendant WATCH_RETRY_MS, puis on réessaie. Une image toutes les deux secondes ferait rater des départs.
     private val watchTimesMs = ArrayDeque<Long>()
+    private val adaptive = if (detectorMode == com.surfcam.app.data.engine.DetectorMode.AUTO) AdaptiveCadence() else null
     private var watchBlockedUntilMs = 0L
     private var lastModel: OnnxPersonDetector? = null
 
@@ -270,18 +271,25 @@ class AnalysisPipeline(
             null
         }
         // Repli : si le modèle choisi ne s'ouvre pas, celui de SurfCam 3.0 prend sa place (la session ne doit jamais rester aveugle).
-        val watch = open(mode.watchAsset) ?: if (mode.watchAsset != OnnxPersonDetector.LEGACY_ASSET) open(OnnxPersonDetector.LEGACY_ASSET) else null
+        val watch = open(mode.watchAsset)
+            ?: (if (adaptive != null) open(mode.rideAsset) else null)
+            ?: if (mode.watchAsset != OnnxPersonDetector.LEGACY_ASSET) open(OnnxPersonDetector.LEGACY_ASSET) else null
         if (watch == null) {
             listener.onStatus("Détection indisponible : ${problem?.message ?: problem?.javaClass?.simpleName ?: "?"}")
             return
         }
         // Sans le modèle rapide, celui de guet fait tout : on ne perd que de la cadence pendant les vagues.
-        val ride = if (mode.rideAsset == watch.modelAsset) watch else open(mode.rideAsset) ?: watch
+        val ride = if (mode.rideAsset == watch.modelAsset || (adaptive != null && watch.modelAsset != mode.watchAsset)) watch
+            else open(mode.rideAsset) ?: watch
         rideDetector = ride
         detector = watch
         com.surfcam.app.data.engine.SessionLog.ev(
             "détecteur",
-            if (ride === watch) "${mode.title} : ${watch.label} tout le temps" else "${mode.title} : ${watch.label} pour guetter, ${ride.label} pendant les vagues",
+            when {
+                ride === watch -> "${mode.title} · ${watch.label} tout le temps"
+                adaptive != null -> "Auto · ${watch.label} puis ${ride.label} si 5 intervalles sur 7 dépassent 667 ms"
+                else -> "${mode.title} : ${watch.label} pour guetter, ${ride.label} pendant les vagues"
+            },
         )
         listOf(watch, ride).distinct().forEach { d ->
             com.surfcam.app.data.engine.SessionLog.ev("détecteur", OnnxPersonDetector.choiceReport(context, d.modelAsset) ?: "${d.label} sur le processeur (pas chronométré)")
@@ -298,10 +306,16 @@ class AnalysisPipeline(
         val ride = rideDetector ?: watch
         val filming = brain?.clips?.isRecording ?: planner.isRecording
         val slowWatch = SystemClock.elapsedRealtime() < watchBlockedUntilMs
-        val model = if (filming || slowWatch) ride else watch
+        val useFast = if (adaptive != null) {
+            ride !== watch && adaptive.selectFast(timestampUs,
+                protected = filming || brain?.rides?.candidateTrackId != null || brain?.rides?.ridingTrackId != null,
+                throttled = slowdown > 1)
+        } else filming || slowWatch
+        val model = if (useFast) ride else watch
         if (model !== lastModel) {
             if (lastModel != null) {
                 val why = when {
+                    adaptive != null -> "Auto · intervalle médian ${adaptive.medianMs} ms · jusqu'à la fin de la session"
                     model === ride && filming -> "vague en cours"
                     model === ride -> "garde de vitesse"
                     else -> "retour au guet"
@@ -391,7 +405,7 @@ class AnalysisPipeline(
                     val list = modelTimes.getOrPut(model.label) { ArrayList() }
                     if (list.size < MAX_TIMES) list += modelMs.toInt()
                 }
-                watchSpeedGuard(model, modelMs, timestampUs)
+                if (adaptive == null) watchSpeedGuard(model, modelMs, timestampUs)
                 val marker = markerColor
                 if (marker == null) found else found.map {
                     val (hits, total) = converter.markerPixels(it.box, marker)
