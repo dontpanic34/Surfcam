@@ -61,7 +61,7 @@ data class CameraProbe(
  * Mise au point verrouillée à l'infini ; exposition et balance des blancs laissées converger puis verrouillées,
  * pour que les reflets de l'eau ne fassent pas varier l'image.
  */
-class Camera2Source(context: Context) {
+class Camera2Source(context: Context, val trueFive: Boolean) {
 
     interface Listener {
         fun onLockChanged(locked: Boolean)
@@ -239,14 +239,6 @@ class Camera2Source(context: Context) {
     private var framesSinceChange = 0
     private var closed = false
 
-    /**
-     * Vrai ×5 : sur le Pixel 10 Pro, le téléobjectif apparaît deux fois, comme l'objectif 4 (tout le capteur, champ ≈ 18°) et
-     * comme l'objectif 6 (le centre du même capteur, champ ≈ 9°, un « ×10 »). Le plus long était pris d'office, donc le ×10.
-     * Vrai : on écarte un objectif qui n'est que le recadrage d'un autre (même focale, capteur plus petit).
-     */
-    @Volatile
-    var trueFive: Boolean = false
-
     /** Choisit la caméra, la définition et la cadence ; [maxFps] permet de retomber à 30 si 60 échoue. */
     fun probe(maxFps: Int, lens: Lens, hd: Boolean = false, hdr: Boolean = false, p720: Boolean = false): CameraProbe {
         var best: Pair<String, CameraCharacteristics>? = null
@@ -273,11 +265,10 @@ class Camera2Source(context: Context) {
         val teles = logical.physicalCameraIds
             .mapNotNull { pid -> runCatching { pid to manager.getCameraCharacteristics(pid) }.getOrNull() }
             .filter { equivFocal(it.second) >= 2.5f * mainEquiv }
-        fun focalOf(c: CameraCharacteristics) = c.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)?.firstOrNull() ?: 0f
-        fun sensorWidth(c: CameraCharacteristics) = c.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE)?.width ?: 0f
-        val teleCandidate = (if (trueFive) teles.filter { c ->
-            teles.none { o -> o.first != c.first && kotlin.math.abs(focalOf(o.second) - focalOf(c.second)) < 0.05f && sensorWidth(o.second) > sensorWidth(c.second) * 1.2f }
-        }.ifEmpty { teles } else teles).maxByOrNull { equivFocal(it.second) }
+        val teleCandidate = selectTelephoto(teles, trueFive,
+            focal = { it.second.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)?.firstOrNull() ?: 0f },
+            width = { it.second.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE)?.width ?: 0f },
+        )
         if (lens == Lens.TELE) {
             val tele = teleCandidate ?: throw IllegalStateException("Pas de téléobjectif optique accessible sur ce téléphone")
             sizeChars = tele.second

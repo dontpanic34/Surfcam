@@ -115,7 +115,7 @@ fun SettingsPage(
                         trailing = if (running) "" else "›", enabled = !running,
                     ) { onOptionsChange(options.copy(detector = options.detector.next())) }
                     S3Switch(
-                        "Vrai ×5 (à l'essai)", "Tout le téléobjectif (champ ≈ 18°) au lieu de son centre recadré (≈ 9°, « ×10 »). Avec le détecteur « Précis seul »",
+                        "Vrai ×5 (à l'essai)", "Champ d’environ 18° sur le Pixel. Désactiver pour comparer avec le ×10 recadré (environ 9°).",
                         options.trueFive, enabled = !running,
                     ) { onOptionsChange(options.copy(trueFive = it)) }
                     S3Switch("Écran noir après 1 min", "Économise la batterie ; touche l'écran pour le rallumer", options.sleepScreen) { onOptionsChange(options.copy(sleepScreen = it)) }
@@ -196,7 +196,7 @@ fun SettingsPage(
             item { S3Section("Version") }
             item {
                 Text(
-                    "SurfCam 3 · essai vrai ×5 + caméraman + pastilles (violette) · $version\n" +
+                    "SurfCam Codex · $version\n" +
                         "Stockage choisi : ${if (options.storage == StorageTarget.PHONE) "téléphone" else options.storage}",
                     color = SurfColors.Muted, fontSize = 13.sp, modifier = Modifier.padding(4.dp),
                 )

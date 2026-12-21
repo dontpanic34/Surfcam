@@ -63,8 +63,8 @@ data class SessionOptions(
      * Les surfeurs restent plus longtemps dans l'image, mais y sont deux fois plus petits : à utiliser avec YOLO26s (banc du
      * 15/12/2026 à cette taille : YOLOv8n trouve 42 % des surfeurs, YOLO26s 71 %).
      */
-    val trueFive: Boolean = false,
-) {
+    val trueFive: Boolean = true,
+) : java.io.Serializable {
     /** Débit vidéo visé (Mb/s), comme dans Camera2Source. */
     private val megabits: Int get() = when { p720 -> 16; uhd -> 80; else -> 70 }
 

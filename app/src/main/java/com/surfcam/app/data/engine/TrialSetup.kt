@@ -16,8 +16,7 @@ object TrialSetup {
 
     private fun gimbal(context: Context) = context.getSharedPreferences("gimbal", Context.MODE_PRIVATE)
 
-    fun check(context: Context): List<Item> {
-        val o = OptionsStore(context).load()
+    fun check(context: Context, o: SessionOptions): List<Item> {
         val g = gimbal(context)
         return listOf(
             Item("vrai ×5", o.trueFive),
@@ -27,10 +26,9 @@ object TrialSetup {
         )
     }
 
-    fun apply(context: Context) {
-        val store = OptionsStore(context)
-        store.save(store.load().copy(trueFive = true, detector = DetectorMode.LEGACY))
+    fun apply(context: Context, options: SessionOptions): SessionOptions {
         gimbal(context).edit().putBoolean("recentrage", true).putBoolean("balayage", false).apply()
+        return options.copy(trueFive = true, detector = DetectorMode.LEGACY)
     }
 
     fun cameramanOn(context: Context) = gimbal(context).getBoolean("codexPlacement", true)
@@ -41,7 +39,8 @@ object TrialSetup {
     fun applyOnce(context: Context) {
         val p = context.getSharedPreferences("options", Context.MODE_PRIVATE)
         if (p.getBoolean("essaiCameramanV1", false)) return
-        apply(context)
+        val store = OptionsStore(context)
+        store.save(apply(context, store.load()))
         setCameraman(context, true)
         p.edit().putBoolean("essaiCameramanV1", true).apply()
     }

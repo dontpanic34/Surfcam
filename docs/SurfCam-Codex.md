@@ -1,9 +1,22 @@
-# SurfCam Codex 1
+# SurfCam Codex 2
 
 Cette édition expérimentale reprend le commit `192b50e`. Son identifiant Android est
 `com.surfcam.codex`. Les vidéos vont dans `Movies/CodexSurfCam` et les rapports dans
 `Download/CodexSurfCam`. Les autorisations et réglages sont propres à cette installation.
 Éviter le rangement global des vidéos depuis les anciennes éditions pendant la comparaison.
+
+## Vérification du ×5
+
+Codex 1 perdait le choix du téléobjectif et du détecteur en démarrant le service
+d'enregistrement. Codex 2 transmet les réglages complets. Il conserve le choix
+du ×5 même en cas de repli sur une qualité vidéo plus basse.
+
+Sur le Pixel 10 Pro, cadrer deux repères fixes en bord d’image au ×5, puis
+filmer dix secondes sans bouger le téléphone. Vérifier **pendant la prise**
+la pastille **VRAI ×5 · 18°** et retrouver les deux repères dans le fichier.
+Si le cadre se resserre, comparer dans le rapport le téléobjectif sélectionné
+(4 attendu) et l'objectif indiqué par le téléphone. Pour un essai témoin,
+désactiver « Vrai ×5 » et vérifier le champ de 9° (6), puis réactiver le ×5.
 
 ## Comparaison
 

@@ -150,6 +150,7 @@ class RecordingEngine(private val context: Context) {
     private val mainExecutor = Executor { it.run() }
 
     private var camera: Camera2Source? = null
+    private var previewDetector: DetectorMode? = null
     private var encoder: HevcEncoder? = null
     private var witnessEncoder: HevcEncoder? = null
     private var witnessRecorder: SessionRecorder? = null
@@ -298,7 +299,7 @@ class RecordingEngine(private val context: Context) {
             for ((i, attempt) in attempts.withIndex()) {
                 if (i > 0 && attempt == attempts[i - 1]) continue
                 waitForBackCamera(5_000)
-                val s = Camera2Source(context)
+                val s = Camera2Source(context, attempt.second.trueFive)
                 source = s
                 val ok = try { tryStart(s, attempt.first, displayRotationDegrees, attempt.second) } catch (e: Throwable) { lastError = e; false }
                 if (ok) {
@@ -371,23 +372,22 @@ class RecordingEngine(private val context: Context) {
 
     /** Aperçu avant de lancer : objectif principal, de ×1 à ×2, pour viser à l'œil et tracer la zone du pic. Rien n'est enregistré. */
     @Synchronized
-    fun startPreview() {
+    fun startPreview(previewOptions: SessionOptions) {
         val lens = Lens.MAIN
         val current = _state.value
         if (current.phase == Phase.STARTING || current.phase == Phase.RUNNING || current.phase == Phase.ERROR) return
-        if (current.phase == Phase.PREVIEW && current.lens == lens) return
+        if (current.phase == Phase.PREVIEW && current.lens == lens &&
+            camera?.trueFive == previewOptions.trueFive && previewDetector == previewOptions.detector) return
         releaseCamera()
 
-        val source = Camera2Source(context)
-        // Vrai ×5 : décidé avant la sonde, qui choisit l'objectif vers lequel l'aperçu bascule à ×5.
-        source.trueFive = OptionsStore(context).load().trueFive
+        val source = Camera2Source(context, previewOptions.trueFive)
         try {
             val probe = source.probe(30, lens)
             camera = source
             // Le modèle tourne aussi pendant l'aperçu : il sert à estimer la distance du surfeur et le zoom conseillé.
             analysis?.release()
             // Mêmes modèles que la session : le tout premier aperçu chronomètre chacun (une seule fois, à faire à la maison).
-            val previewOptions = OptionsStore(context).load()
+            previewDetector = previewOptions.detector
             val previewPipeline = AnalysisPipeline(context, object : AnalysisPipeline.Listener {
                 override fun onClipAction(action: ClipAction) = Unit
                 override fun onSnapshot(snapshot: AnalysisSnapshot) {
@@ -667,9 +667,9 @@ class RecordingEngine(private val context: Context) {
         if (!wantsWide && desiredZoom < TELE_ZOOM - 0.05f) SessionLog.ev("objectif", "aperçu à ×%.1f : la session filme et détecte quand même au téléobjectif ×5".format(desiredZoom))
         // Base de l'appli : DOUBLE CAMÉRA. Le plan large (objectif principal, recadré au zoom choisi à l'aperçu) détecte ; le
         // téléobjectif ×5 filme en continu et le gimbal le pointe sur le surfeur repéré. Aucun changement d'objectif dans le film.
-        source.trueFive = options.trueFive
         var probe: CameraProbe = source.probe(maxFps, Lens.TELE, hd = !options.uhd, hdr = options.hdr, p720 = options.p720)
-        SessionLog.ev("objectif", if (options.trueFive) "VRAI ×5 (à l'essai) : tout le capteur du téléobjectif · champ ≈ %.1f°".format(FollowController.horizontalFovDeg(probe.focalPx1x, CaptureConfig.ANALYSIS_WIDTH)) else "téléobjectif recadré (« ×10 ») · champ ≈ %.1f°".format(FollowController.horizontalFovDeg(probe.focalPx1x, CaptureConfig.ANALYSIS_WIDTH)))
+        val teleFov = FollowController.horizontalFovDeg(probe.focalPx1x, CaptureConfig.ANALYSIS_WIDTH)
+        SessionLog.ev("objectif", "vrai ×5 demandé=${options.trueFive} · téléobjectif sélectionné=${probe.physicalId ?: probe.cameraId} · champ estimé %.1f°".format(teleFov))
         val dual = wantsWide && options.allowDual && !probe.config.tenBit && probe.widePhysicalId != null &&
             probe.wideAnalysisSize != null && probe.wideFocalPx1x > 0f
         // Repli si le téléphone n'offre pas les deux objectifs ensemble : une seule caméra qui surveille au zoom choisi et passe
@@ -1507,7 +1507,7 @@ class RecordingEngine(private val context: Context) {
             sidePlacement = gp.getBoolean("codexPlacement", true),
         )
         val mode = if (cfg.sidePlacement) "Codex côtés" else "référence 16/12"
-        SessionLog.ev("pilote", "SurfCam Codex 1 · $mode · recentrage ${cfg.recenterOnGroup} · balayage ${cfg.sweep}")
+        SessionLog.ev("pilote", "SurfCam Codex 2 · $mode · recentrage ${cfg.recenterOnGroup} · balayage ${cfg.sweep}")
         return cfg
     }
 

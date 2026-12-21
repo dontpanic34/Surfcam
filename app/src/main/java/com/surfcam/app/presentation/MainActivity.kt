@@ -25,6 +25,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.surfcam.app.data.engine.Phase
 import com.surfcam.app.data.engine.OptionsStore
 import com.surfcam.app.data.engine.SessionOptions
+import com.surfcam.app.data.engine.TrialSetup
 import com.surfcam.app.data.library.VideoLibrary
 import com.surfcam.app.service.RecordingService
 
@@ -39,6 +40,8 @@ class MainActivity : ComponentActivity() {
             com.surfcam.app.service.DoNotDisturb.restore(this)
         }
 
+        // Charger le préréglage avant la première lecture par l'écran et l'aperçu.
+        TrialSetup.applyOnce(applicationContext)
         setContent {
             val app = application as SurfCamApp
             var crash by remember { mutableStateOf(app.readLastCrash()) }
@@ -203,18 +206,7 @@ class MainActivity : ComponentActivity() {
         }
         val intent = Intent(this, RecordingService::class.java)
             .putExtra(RecordingService.EXTRA_ROTATION_DEGREES, rotation)
-            .putExtra(RecordingService.EXTRA_FULL_SESSION, options.fullSession)
-            .putExtra(RecordingService.EXTRA_STORAGE, options.storage)
-            .putExtra(RecordingService.EXTRA_DND, options.doNotDisturb)
-            .putExtra(RecordingService.EXTRA_LOCK_EXPOSURE, options.lockExposure)
-            .putExtra(RecordingService.EXTRA_HDR, options.hdr)
-            .putExtra(RecordingService.EXTRA_WIDE_WITNESS, options.wideWitness)
-            .putExtra(RecordingService.EXTRA_P720, options.p720)
-            .putExtra(RecordingService.EXTRA_UHD, options.uhd)
-            .putExtra(RecordingService.EXTRA_FOLLOW_GIMBAL, options.followGimbal)
-            .putExtra(RecordingService.EXTRA_LED, options.ledBlink)
-            .putExtra(RecordingService.EXTRA_SUBJECT, options.subject.name)
-            .putExtra(RecordingService.EXTRA_MARKER, options.markerColor?.name)
+            .putExtra(RecordingService.EXTRA_OPTIONS, options)
         ContextCompat.startForegroundService(this, intent)
     }
 }

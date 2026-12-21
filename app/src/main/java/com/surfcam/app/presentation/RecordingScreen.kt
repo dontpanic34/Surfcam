@@ -100,6 +100,7 @@ import com.surfcam.app.data.engine.EngineState
 import com.surfcam.app.data.engine.Phase
 import com.surfcam.app.data.engine.RecordingEngine
 import com.surfcam.app.data.engine.SessionOptions
+import com.surfcam.app.data.engine.TrialSetup
 import com.surfcam.app.domain.model.CaptureConfig
 import com.surfcam.app.presentation.theme.SurfColors
 import com.surfcam.app.presentation.theme.SurfCamTheme
@@ -138,10 +139,10 @@ fun RecordingScreen(
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
-    LaunchedEffect(state.phase, resumed, hasCamera) {
+    LaunchedEffect(state.phase, resumed, hasCamera, options.trueFive, options.detector) {
         val idle = state.phase == Phase.IDLE || state.phase == Phase.PREVIEW
         if (resumed && hasCamera && idle) {
-            engine.startPreview()
+            engine.startPreview(options)
         } else if (!resumed) {
             engine.stopPreview()
         }
@@ -192,7 +193,7 @@ fun RecordingScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Box(Modifier.weight(1f).fillMaxHeight()) {
-                        Viewfinder(engine, state, hasCamera, Modifier.fillMaxSize(), onBack = onOpenHome)
+                        Viewfinder(engine, state, hasCamera, options, onOptionsChange, Modifier.fillMaxSize(), onBack = onOpenHome)
                         // Pastille de qualité : un toucher passe 4K → HD → FHD → 4K. Figée pendant une session (la caméra est
                         // réglée au démarrage).
                         QualityBadge(options, running, Modifier.align(androidx.compose.ui.Alignment.BottomEnd).padding(10.dp)) {
@@ -239,7 +240,11 @@ private fun Modifier.badgeClickable(enabled: Boolean, onClick: () -> Unit): Modi
 // ---------------------------------------------------------------------------------------------
 
 @Composable
-private fun Viewfinder(engine: RecordingEngine, state: EngineState, hasCamera: Boolean, modifier: Modifier, onBack: () -> Unit = {}) {
+private fun Viewfinder(
+    engine: RecordingEngine, state: EngineState, hasCamera: Boolean,
+    options: SessionOptions, onOptionsChange: (SessionOptions) -> Unit,
+    modifier: Modifier, onBack: () -> Unit = {},
+) {
     val context = LocalContext.current
     val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
     val running = state.phase == Phase.RUNNING
@@ -381,13 +386,12 @@ private fun Viewfinder(engine: RecordingEngine, state: EngineState, hasCamera: B
                 // Pastilles de l'essai : tout est-il réglé ? (un toucher corrige) · placement Codex ou référence (un toucher bascule).
                 val ctx = LocalContext.current
                 var tick by remember { mutableStateOf(0) }
-                LaunchedEffect(Unit) { com.surfcam.app.data.engine.TrialSetup.applyOnce(ctx); tick++ }
-                val items = remember(tick) { com.surfcam.app.data.engine.TrialSetup.check(ctx) }
+                val items = remember(tick, options) { TrialSetup.check(ctx, options) }
                 val bad = items.filter { !it.ok }
                 InfoChip(
                     if (bad.isEmpty()) "✓ Essai prêt" else "⚠ ${bad.size} à régler · toucher ici",
                     if (bad.isEmpty()) SurfColors.Ok else SurfColors.Warn,
-                    Modifier.clickable(enabled = bad.isNotEmpty()) { com.surfcam.app.data.engine.TrialSetup.apply(ctx); tick++ },
+                    Modifier.clickable(enabled = bad.isNotEmpty()) { onOptionsChange(TrialSetup.apply(ctx, options)); tick++ },
                 )
                 val camOn = remember(tick) { com.surfcam.app.data.engine.TrialSetup.cameramanOn(ctx) }
                 InfoChip(
