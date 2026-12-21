@@ -1497,17 +1497,20 @@ class RecordingEngine(private val context: Context) {
         }
     }
 
-    /** Même pilote du 16/12 dans les deux cas. Seul le placement latéral change. */
-    private fun directorConfig(): com.surfcam.core.director.DirectorConfig {
+    private fun directorConfig(options: SessionOptions): com.surfcam.core.director.DirectorConfig {
         val gp = context.getSharedPreferences("gimbal", Context.MODE_PRIVATE)
+        val recenter = gp.getBoolean("recentrage", true)
+        val sweep = gp.getBoolean("balayage", false)
+        val auto = TrialSetup.active(context, options)
         val cfg = com.surfcam.core.director.DirectorConfig(
             searchZoom = (watchZoom ?: TELE_ZOOM).toDouble(),
-            recenterOnGroup = gp.getBoolean("recentrage", true),
-            sweep = gp.getBoolean("balayage", false),
-            sidePlacement = gp.getBoolean("codexPlacement", true),
+            recenterOnGroup = recenter,
+            sweep = sweep,
+            sidePlacement = !auto && gp.getBoolean("codexPlacement", true),
+            autoPeak = auto,
         )
-        val mode = if (cfg.sidePlacement) "Codex côtés" else "référence 16/12"
-        SessionLog.ev("pilote", "SurfCam Codex 2 · $mode · recentrage ${cfg.recenterOnGroup} · balayage ${cfg.sweep}")
+        val mode = if (auto) "Pic auto" else if (cfg.sidePlacement) "Codex 2" else "référence 16/12"
+        SessionLog.ev("pilote", "SurfCam Codex 3 · $mode · recentrage $recenter · balayage $sweep · clips seuls=${options.clipsOnly}")
         return cfg
     }
 
@@ -1520,7 +1523,7 @@ class RecordingEngine(private val context: Context) {
         val subject = if (options.subject == Subject.ME && options.markerColor != null) com.surfcam.core.director.Subject.ME else com.surfcam.core.director.Subject.EVERYONE
         val brain = com.surfcam.core.SurfBrain(
             subject, 0.0,
-            directorConfig = directorConfig(),
+            directorConfig = directorConfig(options),
         )
         // Zone du pic tracée avant de lancer : le cap 0 du cerveau est l'axe de la caméra au démarrage, le même qu'à l'aperçu.
         val zone = _peakZone.value

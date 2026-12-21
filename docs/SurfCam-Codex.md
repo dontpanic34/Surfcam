@@ -1,9 +1,32 @@
-# SurfCam Codex 2
+# SurfCam Codex 3 · Pic auto
 
 Cette édition expérimentale reprend le commit `192b50e`. Son identifiant Android est
 `com.surfcam.codex`. Les vidéos vont dans `Movies/CodexSurfCam` et les rapports dans
 `Download/CodexSurfCam`. Les autorisations et réglages sont propres à cette installation.
 Éviter le rangement global des vidéos depuis les anciennes éditions pendant la comparaison.
+
+## Filmer automatiquement
+
+Sur une installation neuve, la caméra propose **✓ Clips ×5** et **Pic auto**.
+Une mise à jour conserve les choix de stockage. Toucher **Passer aux clips ×5**
+pour désactiver la session complète et le témoin large, garder le détecteur et la qualité
+choisis et remettre le vrai ×5, le suivi de tous, le recentrage sans balayage et Pic auto.
+Les clips rejetés restent récupérables séparément. Pour les essais où il faut
+vérifier les vagues manquées, réactiver « Garder toute la session » dans les réglages.
+
+1. Connecter la nacelle, viser le groupe et lancer la session. Si une zone est tracée,
+   son centre et ses limites servent de référence pour l'attente.
+2. Le pilote confirme une position observée au moins trois fois sur au moins deux secondes,
+   dans un rayon de 4 % du champ. Il tolère deux secondes entre observations.
+   Il regroupe les places des douze dernières secondes, conserve une marge sur les côtés
+   et garde le dernier cap jusqu'à 90 secondes sans confirmation.
+3. En cas de départ, le suivi de vague a priorité. Le clip vise cinq secondes avant
+   le départ et trois après la fin. Le pilote peut revenir au groupe pendant les
+   cinq secondes de grâce où une reprise peut encore prolonger le clip.
+4. Toucher la pastille verte **VRAI ×5** pour afficher ou masquer le cadre jaune.
+   Il représente le centre qu'occuperait un recadrage ×10. L'analyse et le film
+   gardent tout le ×5. Le dessin ne figure pas sur les vidéos. Un surfeur au-delà
+   du ×5 ne peut pas être détecté par ce mode.
 
 ## Vérification du ×5
 
@@ -20,23 +43,18 @@ désactiver « Vrai ×5 » et vérifier le champ de 9° (6), puis réactiver le 
 
 ## Comparaison
 
-Dans l'aperçu, sélectionner **Tout le monde** et vérifier le recentrage et le vrai ×5.
-La pastille **Codex · côtés** active le placement latéral. La toucher avant de démarrer
-pour revenir à **Référence · 16/12**. Garder les autres réglages identiques.
-
-En attente, si un surfeur a été vu au centre depuis moins de 1,5 s et qu'un
-surfeur est visible dans les 15 % extérieurs de l'image,
-le pilote peut décaler le cadre après 3 s de confirmations. Il tolère des trous
-de 1,5 s au maximum. Chaque correction est limitée à 20 % du champ. Un surfeur
-récent sur le bord opposé bloque cette correction. Une vague, une candidature
-au départ ou un clip actif interrompent la confirmation. Le rapport compte
-les corrections Codex. Les règles de validation des vagues restent celles du 16/12.
+Toucher **Pic auto** avant de démarrer pour passer à **Codex 2** (placement
+latéral), puis **Réf. V3** (pilote du 16 décembre), puis revenir à **Pic auto**.
+Cette bascule ne change pas le mode de stockage. Les trois modes reprennent
+le même détecteur de vagues. Le simulateur compare les deux pilotes Codex
+sur les mêmes départs avec un champ proche de 18°, 1,5 analyse par seconde
+et une latence de 600 ms. Lancer `./gradlew :core:test --tests '*AutoPeakTest'`.
 
 ## Banc privé
 
 Avec `SURFCAM_JOURNAL` pointant sur un journal local, lancer
 `./gradlew :core:test --tests '*ReplayJournalTest' --rerun-tasks` pour chaque
-valeur de `SURFCAM_DIRCFG`, d'abord `sidePlacement=false` puis `sidePlacement=true`.
+valeur de `SURFCAM_DIRCFG`, d'abord `sidePlacement=false` puis `sidePlacement=true` et enfin `autoPeak=true`.
 Comparer les décisions de cadrage aux vidéos avant les départs, en surveillant aussi
 les retours en sens inverse. Le rejeu conserve le champ filmé dans la session d'origine.
 Les fichiers du banc restent hors du dépôt.

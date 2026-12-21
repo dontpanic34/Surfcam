@@ -3,6 +3,7 @@ package com.surfcam.core.sim
 import com.surfcam.core.SurfBrain
 import com.surfcam.core.clip.ClipAction
 import com.surfcam.core.director.DirectorState
+import com.surfcam.core.director.DirectorConfig
 import com.surfcam.core.director.Subject
 import com.surfcam.core.geometry.CameraModel
 import com.surfcam.core.model.Box
@@ -25,7 +26,7 @@ import kotlin.random.Random
  * Ce n'est pas une vérité physique : c'est un banc d'essai reproductible (graine fixe), dont les ordres de grandeur viennent des
  * sessions réelles (surfeurs de 15 à 100 px à ×5, 2 images analysées par seconde, pas de gimbal de 3 à 8°).
  */
-class Simulator(val scenario: Scenario) {
+class Simulator(val scenario: Scenario, private val config: DirectorConfig = DirectorConfig(), repeatableSea: Boolean = false) {
 
     data class Scenario(
         val seed: Int = 1,
@@ -118,6 +119,8 @@ class Simulator(val scenario: Scenario) {
     }
 
     private val rnd = Random(scenario.seed)
+    // Rejouer les mêmes départs indépendamment des ordres et des détections du pilote testé.
+    private val sea = if (repeatableSea) Random(scenario.seed xor 0x5ea) else rnd
     private var userDetectedAt: Pair<Double, Double>? = null
 
     fun run(): Result {
@@ -132,7 +135,7 @@ class Simulator(val scenario: Scenario) {
                 it.bobPhase = rnd.nextDouble() * 6.28
             }
         }
-        val brain = SurfBrain(s.subject, s.userPeakGuessDeg)
+        val brain = SurfBrain(s.subject, s.userPeakGuessDeg, directorConfig = config)
         s.peakZoneHalfWidthDeg?.let { brain.director.setPeakZone(s.userPeakGuessDeg - it, s.userPeakGuessDeg + it, 0L) }
         val truth = ArrayList<TrueRide>()
         val openRides = HashMap<Int, TrueRide>()
@@ -282,13 +285,13 @@ class Simulator(val scenario: Scenario) {
                 sf.bobPhase += dt * 1.3
                 sf.el = 0.15 * kotlin.math.sin(sf.bobPhase)
                 // Lent retour vers le pic (on se replace), petit flottement.
-                sf.az += (peak - sf.az) * 0.002 * dt + gaussian() * 0.02 * kotlin.math.sqrt(dt)
+                sf.az += (peak - sf.az) * 0.002 * dt + gaussian(sea) * 0.02 * kotlin.math.sqrt(dt)
                 if (t >= sf.nextWaveAt) {
                     sf.activity = Activity.RIDE
-                    val dir = if (rnd.nextBoolean()) 1.0 else -1.0
-                    sf.vaz = dir * rnd.nextDouble(2.0, 4.5) // °/s à ~110 m : 4 à 9 m/s
+                    val dir = if (sea.nextBoolean()) 1.0 else -1.0
+                    sf.vaz = dir * sea.nextDouble(2.0, 4.5) // °/s à ~110 m : 4 à 9 m/s
                     sf.rideStart = t
-                    sf.activityUntil = t + rnd.nextDouble(5.0, 14.0)
+                    sf.activityUntil = t + sea.nextDouble(5.0, 14.0)
                     val r = TrueRide(sf.id, sf.isUser, t, t)
                     truth += r
                     open[sf.id] = r
@@ -303,23 +306,23 @@ class Simulator(val scenario: Scenario) {
                 if (t >= sf.activityUntil) {
                     open.remove(sf.id)?.endSec = t
                     sf.activity = Activity.WIPEOUT
-                    sf.activityUntil = t + rnd.nextDouble(1.0, 2.5)
+                    sf.activityUntil = t + sea.nextDouble(1.0, 2.5)
                 }
             }
             Activity.WIPEOUT -> {
                 if (t >= sf.activityUntil) {
                     sf.activity = Activity.PADDLE_OUT
-                    sf.activityUntil = t + rnd.nextDouble(25.0, 60.0)
+                    sf.activityUntil = t + sea.nextDouble(25.0, 60.0)
                 }
             }
             Activity.PADDLE_OUT -> {
                 sf.aspect = 0.55
-                val target = peak + gaussian() * 1.0
+                val target = peak + gaussian(sea) * 1.0
                 sf.az += sign(target - sf.az) * min(abs(target - sf.az), 0.25 * dt)
                 sf.el += (0.0 - sf.el) * 0.05 * dt
                 if (t >= sf.activityUntil) {
                     sf.activity = Activity.SIT
-                    sf.nextWaveAt = t + s.meanWaveIntervalSec * rnd.nextDouble(0.5, 1.5)
+                    sf.nextWaveAt = t + s.meanWaveIntervalSec * sea.nextDouble(0.5, 1.5)
                 }
             }
         }
@@ -382,10 +385,10 @@ class Simulator(val scenario: Scenario) {
         return Frame((t * 1e6).toLong(), heading, 0.0, cam, zoom, dets, blobs)
     }
 
-    private fun gaussian(): Double {
+    private fun gaussian(random: Random = rnd): Double {
         // Box-Muller
-        val u1 = rnd.nextDouble().coerceAtLeast(1e-12)
-        val u2 = rnd.nextDouble()
+        val u1 = random.nextDouble().coerceAtLeast(1e-12)
+        val u2 = random.nextDouble()
         return kotlin.math.sqrt(-2.0 * kotlin.math.ln(u1)) * kotlin.math.cos(2 * Math.PI * u2)
     }
 }

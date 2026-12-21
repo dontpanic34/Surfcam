@@ -45,6 +45,7 @@ class OptionsStore(context: Context) {
             markerColor = null,
             detector = prefs.getString("detector", null)?.let { n -> DetectorMode.entries.firstOrNull { it.name == n } } ?: d.detector,
             trueFive = prefs.getBoolean("trueFive", d.trueFive),
+            autoPeak = prefs.getBoolean("autoPeak", d.autoPeak),
         )
     }
 
@@ -66,6 +67,7 @@ class OptionsStore(context: Context) {
             .putString("markerColor", o.markerColor?.name)
             .putString("detector", o.detector.name)
             .putBoolean("trueFive", o.trueFive)
+            .putBoolean("autoPeak", o.autoPeak)
             .apply()
     }
 }

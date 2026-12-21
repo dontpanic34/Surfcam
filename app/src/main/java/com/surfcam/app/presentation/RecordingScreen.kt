@@ -258,6 +258,7 @@ private fun Viewfinder(
         else -> 0
     }
     var drawingPeak by remember { mutableStateOf(false) }
+    var showCrop by rememberSaveable { mutableStateOf(false) }
     var leveling by remember { mutableStateOf(false) }
     val gimbalState by remember { com.surfcam.app.data.gimbal.GimbalHub.link(context) }.state.collectAsStateWithLifecycle()
     val gimbalConnected = gimbalState.connected
@@ -358,6 +359,13 @@ private fun Viewfinder(
         ring?.let { p ->
             Canvas(Modifier.fillMaxSize()) { drawCircle(SurfColors.Warn, radius = 34.dp.toPx(), center = p, style = Stroke(width = 2.dp.toPx())) }
         }
+        // Repère de comparaison uniquement sur l'écran. L'encodeur conserve le ×5 entier.
+        if (showCrop && state.lensBadgeOk == true) {
+            Canvas(Modifier.fillMaxWidth().aspectRatio(16f / 9f)) {
+                drawRect(Color(0xFFFFD35E), Offset(size.width / 4, size.height / 4),
+                    Size(size.width / 2, size.height / 2), style = Stroke(width = 1.5.dp.toPx()))
+            }
+        }
         if (preview) PeakZoneTool(engine, state, drawingPeak) { drawingPeak = false }
 
         if (!hasCamera) {
@@ -383,21 +391,20 @@ private fun Viewfinder(
                 ) { Text("‹", color = SurfColors.Foam, fontSize = 24.sp, fontWeight = FontWeight.Bold) }
             }
             if (!running && state.phase == Phase.PREVIEW) {
-                // Pastilles de l'essai : tout est-il réglé ? (un toucher corrige) · placement Codex ou référence (un toucher bascule).
                 val ctx = LocalContext.current
                 var tick by remember { mutableStateOf(0) }
-                val items = remember(tick, options) { TrialSetup.check(ctx, options) }
-                val bad = items.filter { !it.ok }
+                val ready = remember(tick, options) { TrialSetup.ready(ctx, options) }
+                val auto = remember(tick, options) { TrialSetup.active(ctx, options) }
+                val sides = remember(tick) { TrialSetup.cameramanOn(ctx) }
                 InfoChip(
-                    if (bad.isEmpty()) "✓ Essai prêt" else "⚠ ${bad.size} à régler · toucher ici",
-                    if (bad.isEmpty()) SurfColors.Ok else SurfColors.Warn,
-                    Modifier.clickable(enabled = bad.isNotEmpty()) { onOptionsChange(TrialSetup.apply(ctx, options)); tick++ },
+                    if (ready) "✓ Clips ×5" else "Passer aux clips ×5",
+                    if (ready) SurfColors.Ok else SurfColors.Warn,
+                    Modifier.clickable(enabled = !ready) { onOptionsChange(TrialSetup.apply(ctx, options)); tick++ },
                 )
-                val camOn = remember(tick) { com.surfcam.app.data.engine.TrialSetup.cameramanOn(ctx) }
                 InfoChip(
-                    if (camOn) "Codex · côtés" else "Référence · 16/12",
-                    if (camOn) SurfColors.Aqua else SurfColors.Muted,
-                    Modifier.clickable { com.surfcam.app.data.engine.TrialSetup.setCameraman(ctx, !camOn); tick++ },
+                    if (auto) "Pic auto" else if (sides) "Codex 2" else "Réf. V3",
+                    if (auto) SurfColors.Aqua else SurfColors.Muted,
+                    Modifier.clickable { onOptionsChange(TrialSetup.next(ctx, options)); tick++ },
                 )
             }
             if (state.clipActive) {
@@ -425,7 +432,12 @@ private fun Viewfinder(
             // Objectif : affiché seulement s'il y a un problème (×5 non confirmé pendant la session).
             if (running && state.lens == com.surfcam.app.data.camera.Lens.TELE && !state.opticalZoom) InfoChip("×5 non confirmé", SurfColors.Alert)
             // Indicateur d'objectif, toujours visible (aperçu et tournage) : vert = vrai ×5, orange = recadré ou zoom numérique.
-            state.lensBadge?.let { InfoChip(it, when (state.lensBadgeOk) { true -> SurfColors.Ok; false -> SurfColors.Warn; null -> SurfColors.Foam }) }
+            state.lensBadge?.let {
+                val ok = state.lensBadgeOk
+                InfoChip(if (showCrop && ok == true) "×5 · repère ×10" else it,
+                    when (ok) { true -> SurfColors.Ok; false -> SurfColors.Warn; null -> SurfColors.Foam },
+                    Modifier.clickable(enabled = ok == true) { showCrop = !showCrop })
+            }
             // Inclinaison seule : un toucher redresse tout seul ; un appui long montre les flèches de réglage manuel.
             horizon?.takeIf { kotlin.math.abs(it) <= 30f }?.let { angle ->
                 val tilted = kotlin.math.abs(angle) > 0.3f

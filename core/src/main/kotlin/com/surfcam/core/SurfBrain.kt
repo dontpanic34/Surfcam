@@ -79,7 +79,9 @@ class SurfBrain(
         }
         actions += clips.onTick(now)
         director.candidateTrackId = rides.candidateTrackId
-        val command = director.onFrame(frame, tracks, currentHeadingDeg, rides.ridingTrackId, clips.isRecording, decisionTimeUs)
+        val auto = director.config.autoPeak && subject == Subject.EVERYONE && director.config.recenterOnGroup
+        val protectClip = if (auto && !director.dynamicZoom) clips.isWriting else clips.isRecording
+        val command = director.onFrame(frame, tracks, currentHeadingDeg, rides.ridingTrackId, protectClip, decisionTimeUs)
         return BrainOutput(tracks, event, actions, command, rides.ridingTrackId)
     }
 

@@ -32,4 +32,15 @@ class SessionOptionsTest {
         assertEquals(DetectorMode.FAST, options.detector)
         assertEquals("6", selectTelephoto(pixel.reversed(), options.trueFive, Tele::focal, Tele::width)?.id)
     }
+
+    @Test fun autoClipsDoNotWriteEitherContinuousVideo() {
+        val previous = SessionOptions(fullSession = true, wideWitness = true, tryDual = true,
+            uhd = true, autoPeak = false, trueFive = false, detector = DetectorMode.FAST)
+        val ready = roundTrip(previous.forAutoClips())
+        assertEquals(true, ready.clipsOnly && ready.trueFive && ready.autoPeak && !ready.tryDual)
+        assertEquals(DetectorMode.FAST, ready.detector)
+        assertEquals(true, ready.uhd)
+        assertEquals(false, ready.copy(wideWitness = true).clipsOnly)
+        assertEquals(false, ready.copy(fullSession = true).clipsOnly)
+    }
 }

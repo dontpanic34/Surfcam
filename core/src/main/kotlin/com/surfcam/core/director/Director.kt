@@ -112,6 +112,7 @@ data class DirectorConfig(
     val sweep: Boolean = false,
     /** Essai Codex en mode tout le monde. Désactivé par défaut pour les rejeux de référence. */
     val sidePlacement: Boolean = false,
+    val autoPeak: Boolean = false,
 )
 
 /** Ce que le pilote demande à l'appli pour cette image. */
@@ -166,6 +167,8 @@ class Director(
     private var centreEmptySinceUs = Long.MIN_VALUE
     private var groupDeg: Double? = null
     private val side = SidePlacement()
+    private val waitingGroup = WaitingGroup()
+    private var userZoneCentre: Double? = null
     private var sideMoves = 0
     /** Dernière place vue (azimut) et instant, par piste : la mémoire du line-up. */
     private val lineup = HashMap<Int, Pair<Double, Long>>()
@@ -218,6 +221,8 @@ class Director(
         val lo = minOf(leftDeg, rightDeg)
         val hi = maxOf(leftDeg, rightDeg)
         peak.setByUser((lo + hi) / 2.0, timeUs)
+        userZoneCentre = peak.peakDeg
+        waitingGroup.reset()
         peakHalfWidthDeg = (hi - lo) / 2.0
     }
 
@@ -257,7 +262,11 @@ class Director(
     }
 
     /** L'utilisateur désigne la direction actuelle comme pic. */
-    fun setPeakHere(headingDeg: Double, timeUs: Long) = peak.setByUser(headingDeg, timeUs)
+    fun setPeakHere(headingDeg: Double, timeUs: Long) {
+        peak.setByUser(headingDeg, timeUs)
+        userZoneCentre = headingDeg
+        waitingGroup.reset()
+    }
 
     /** Un départ de vague gardé, pour réestimer le pic. */
     fun onRideKept(takeoffAzimuthDeg: Double, timeUs: Long) {
@@ -272,7 +281,8 @@ class Director(
     private fun everyone(frame: Frame, tracks: List<Track>, heading: Double, ridingId: Int?, zoomLocked: Boolean): Command {
         val now = frame.timeUs
         if (zoomLocked || !config.recenterOnGroup) side.reset()
-        if (config.lineupMemoryUs > 0) {
+        val auto = config.autoPeak && config.recenterOnGroup
+        if (!auto && config.lineupMemoryUs > 0) {
             for (t in tracks) if (t.isVisibleAt(now)) lineup[t.id] = t.azimuthDeg to now
             lineup.entries.removeIf { now - it.value.second > config.lineupMemoryUs }
         }
@@ -312,6 +322,10 @@ class Director(
             return hold(heading, "départ possible de #${c.id}, dans le champ : on ne bouge pas")
         }
         // Après une vague : on reste un moment là où elle s'est finie (le surfeur peut repartir), puis retour au pic.
+        if (auto && zoomLocked) {
+            lastWaitUs = Long.MIN_VALUE
+            return hold(heading, "fin du clip ou départ possible")
+        }
         if (state == DirectorState.FOLLOW && now - lastRideEndUs < config.returnToPeakAfterUs) {
             return hold(heading, "fin de vague, on attend avant de revenir au pic")
         }
@@ -327,6 +341,14 @@ class Director(
             if (seenNow.isNotEmpty()) framedUs += dt
         }
         lastWaitUs = now
+        if (auto) {
+            val zone = peakHalfWidthDeg
+            val centre = if (zone != null) userZoneCentre ?: peak.peakDeg else peak.peakDeg
+            val limit = minOf(zone ?: config.recenterMaxDeg, config.recenterMaxDeg)
+            val goal = waitingGroup.target(now, hfov, centre, limit, seenNow.map { it.azimuthDeg })
+            val note = if (abs(goal - heading) > 0.05 * hfov) "Pic auto · retour au groupe" else "Pic auto · en attente"
+            return aimAt(now, heading, goal, 0.0, hfov, GimbalStyle.REPOSITION, null, note)
+        }
         // Carte du line-up : où les surfeurs attendent, sur plusieurs minutes (un point par piste et par seconde au plus).
         if (config.lineupMapUs > 0) {
             for (t in seenNow) {
@@ -443,7 +465,8 @@ class Director(
     fun cameramanReport(): String {
         val share = if (waitUs > 0) 100.0 * framedUs / waitUs else 0.0
         return "surfeurs dans le cadre %.0f %% du temps d'attente (%.0f min sur %.0f) · %d replacement(s) sur le groupe · %d recherche(s), %d réussie(s)"
-            .format(share, framedUs / 6e7, waitUs / 6e7, repositions, searches, searchesFound)
+            .format(share, framedUs / 6e7, waitUs / 6e7, repositions + waitingGroup.moves, searches, searchesFound)
+            .plus(if (config.autoPeak) " · Pic auto" else "")
             .plus(if (config.sidePlacement) " · $sideMoves correction(s) latérale(s) Codex" else "")
     }
 

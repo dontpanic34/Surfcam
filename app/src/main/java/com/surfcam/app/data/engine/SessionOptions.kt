@@ -64,7 +64,16 @@ data class SessionOptions(
      * 15/12/2026 à cette taille : YOLOv8n trouve 42 % des surfeurs, YOLO26s 71 %).
      */
     val trueFive: Boolean = true,
+    /** Replacer le téléphone sur les positions d'attente confirmées après une vague. */
+    val autoPeak: Boolean = true,
 ) : java.io.Serializable {
+    val clipsOnly: Boolean get() = !fullSession && !wideWitness
+
+    fun forAutoClips() = copy(
+        autoPeak = true, trueFive = true, fullSession = false, wideWitness = false,
+        tryDual = false, subject = Subject.EVERYONE, markerColor = null,
+    )
+
     /** Débit vidéo visé (Mb/s), comme dans Camera2Source. */
     private val megabits: Int get() = when { p720 -> 16; uhd -> 80; else -> 70 }
 

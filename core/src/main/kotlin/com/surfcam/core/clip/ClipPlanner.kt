@@ -36,6 +36,8 @@ class ClipPlanner(
     private var openedByCurrentRide = false
 
     val isRecording: Boolean get() = open
+    /** Pendant la grâce de reprise, le clip est ouvert mais sa dernière image est déjà fixée. */
+    val isWriting: Boolean get() = open && !holding
 
     fun onRide(event: RideEvent, nowUs: Long): List<ClipAction> = when (event) {
         is RideEvent.Started -> {
