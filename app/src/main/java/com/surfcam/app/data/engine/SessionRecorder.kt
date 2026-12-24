@@ -64,6 +64,7 @@ class SessionRecorder(
                 val free = target.phoneFreeBytes()
                 if (free != null && free < MIN_FREE_BYTES) {
                     failed = true
+                    SessionLog.ev("stockage", "enregistrement complet arrêté à ${free / 1_000_000} Mo libres, place gardée pour les clips")
                     onEvent(parts, "Espace insuffisant : l'enregistrement complet est arrêté (les clips continuent)")
                     return
                 }
@@ -103,7 +104,8 @@ class SessionRecorder(
     private companion object {
         const val MAX_RETRIES = 6
         const val RETRY_DELAY_US = 3_000_000L
-        // En dessous de 900 Mo libres, on n'ouvre pas de nouveau segment (le garde-fou du moteur coupe à 800 Mo).
-        const val MIN_FREE_BYTES = 900L * 1024 * 1024
+        // En dessous de 6 Go libres, on n'ouvre pas de nouveau segment : le reste est gardé pour les clips. Un segment de 2 min
+        // pèse environ 1 Go ; avec l'ancienne limite de 900 Mo, il menait droit au garde-fou du moteur (800 Mo), qui coupe tout.
+        const val MIN_FREE_BYTES = 6L * 1024 * 1024 * 1024
     }
 }

@@ -390,23 +390,6 @@ private fun Viewfinder(
                     contentAlignment = Alignment.Center,
                 ) { Text("‹", color = SurfColors.Foam, fontSize = 24.sp, fontWeight = FontWeight.Bold) }
             }
-            if (!running && state.phase == Phase.PREVIEW) {
-                val ctx = LocalContext.current
-                var tick by remember { mutableStateOf(0) }
-                val ready = remember(tick, options) { TrialSetup.ready(ctx, options) }
-                val auto = remember(tick, options) { TrialSetup.active(ctx, options) }
-                val sides = remember(tick) { TrialSetup.cameramanOn(ctx) }
-                InfoChip(
-                    if (ready) "✓ Clips ×5" else "Passer aux clips ×5",
-                    if (ready) SurfColors.Ok else SurfColors.Warn,
-                    Modifier.clickable(enabled = !ready) { onOptionsChange(TrialSetup.apply(ctx, options)); tick++ },
-                )
-                InfoChip(
-                    if (auto) "Pic auto" else if (sides) "Côtés" else "Réf. 16/12",
-                    if (auto) SurfColors.Aqua else SurfColors.Muted,
-                    Modifier.clickable { onOptionsChange(TrialSetup.next(ctx, options)); tick++ },
-                )
-            }
             if (state.clipActive) {
                 Row(
                     Modifier.clip(RoundedCornerShape(50)).background(SurfColors.Alert).padding(horizontal = 11.dp, vertical = 6.dp),
@@ -477,6 +460,33 @@ private fun Viewfinder(
                     Text(label, color = SurfColors.Muted, fontSize = 11.sp)
                     Text(value, color = color, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 }
+            }
+        }
+
+        // Pastilles de réglage, sur leur propre ligne : le bandeau du haut n'a pas la place pour elles.
+        if (!running && state.phase == Phase.PREVIEW && !drawingPeak) {
+            val ctx = LocalContext.current
+            var tick by remember { mutableStateOf(0) }
+            val ready = remember(tick, options) { TrialSetup.ready(ctx, options) }
+            val auto = remember(tick, options) { TrialSetup.active(ctx, options) }
+            val sides = remember(tick) { TrialSetup.cameramanOn(ctx) }
+            Row(Modifier.align(Alignment.TopStart).padding(start = 12.dp, top = 60.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                InfoChip(
+                    if (ready) "✓ Essai ×5 prêt" else "⚠ À régler · toucher ici",
+                    if (ready) SurfColors.Ok else SurfColors.Warn,
+                    Modifier.clickable(enabled = !ready) { onOptionsChange(TrialSetup.apply(ctx, options)); tick++ },
+                )
+                InfoChip(
+                    if (auto) "Pic auto" else if (sides) "Côtés" else "Réf. 16/12",
+                    if (auto) SurfColors.Aqua else SurfColors.Muted,
+                    Modifier.clickable { onOptionsChange(TrialSetup.next(ctx, options)); tick++ },
+                )
+                // Filet de sécurité : sans la session entière, une vague que l'appli n'a pas vue est perdue.
+                InfoChip(
+                    if (options.fullSession) "Session entière : oui · ${options.gigabytesPerHour()} Go/h" else "Session entière : non",
+                    if (options.fullSession) SurfColors.Ok else SurfColors.Warn,
+                    Modifier.clickable { onOptionsChange(options.copy(fullSession = !options.fullSession)) },
+                )
             }
         }
 
@@ -808,7 +818,7 @@ private fun statusPill(state: EngineState): Pair<String, Color> = when (state.ph
         state.analysisStatus == "Chargement du modèle…" -> "Chargement de la détection" to SurfColors.Warn
         state.analysisReceived == 0 -> "Aucune image reçue" to SurfColors.Warn
         state.analysis == null -> "Détection prête" to SurfColors.Warn
-        else -> "En attente · ${state.analysis.model}" to SurfColors.Ok
+        else -> "En attente · ${state.analysis.model} · ${state.analysis.inferenceMs} ms" to SurfColors.Ok
     }
 }
 

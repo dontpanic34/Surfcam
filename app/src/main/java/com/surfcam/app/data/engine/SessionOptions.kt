@@ -69,8 +69,9 @@ data class SessionOptions(
 ) : java.io.Serializable {
     val clipsOnly: Boolean get() = !fullSession && !wideWitness
 
+    /** Préréglage de l'essai. Ne touche pas à [fullSession] : la session entière est le seul filet pour retrouver une vague manquée. */
     fun forAutoClips() = copy(
-        autoPeak = true, trueFive = true, fullSession = false, wideWitness = false,
+        autoPeak = true, trueFive = true, wideWitness = false,
         tryDual = false, subject = Subject.EVERYONE, markerColor = null,
     )
 

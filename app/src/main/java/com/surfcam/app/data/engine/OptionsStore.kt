@@ -35,6 +35,11 @@ class OptionsStore(context: Context) {
             }
             edit.putBoolean("codex4Auto", true).apply()
         }
+        // Codex 4 coupait la session entière à l'installation : une vague manquée était perdue. Rallumée une fois ; elle se coupe
+        // d'un toucher sur l'écran de tournage.
+        if (!prefs.getBoolean("sessionEntiereV1", false) && prefs.getBoolean("essaiCameramanV1", false)) {
+            prefs.edit().putBoolean("fullSession", true).putBoolean("sessionEntiereV1", true).apply()
+        }
         return SessionOptions(
             fullSession = prefs.getBoolean("fullSession", d.fullSession),
             storage = prefs.getString("storage", d.storage) ?: d.storage,

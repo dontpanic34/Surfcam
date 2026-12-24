@@ -362,7 +362,7 @@ class RecordingEngine(private val context: Context) {
         detectionSummary?.let { SessionLog.ev("détection", it) }
         modelSummary?.let { SessionLog.ev("détecteur", "bilan : $it") }
         cameraman?.let { SessionLog.ev("caméraman", "NOTE DU CAMÉRAMAN : $it") }
-        val summary = buildSummary() + (cameraman?.let { "\nCaméraman : $it" } ?: "") + (batteryLine?.let { "\n$it" } ?: "")
+        val summary = buildSummary() + (modelSummary?.let { "\nDétecteur : $it" } ?: "") + (cameraman?.let { "\nCaméraman : $it" } ?: "") + (batteryLine?.let { "\n$it" } ?: "")
         Trail.mark("FIN")
         SessionLog.ev("bilan", summary.replace("\n", " | "))
         SessionLog.end(context)
@@ -1508,9 +1508,10 @@ class RecordingEngine(private val context: Context) {
             sweep = sweep,
             sidePlacement = !auto && gp.getBoolean("codexPlacement", true),
             autoPeak = auto,
+            autoSearch = gp.getBoolean("rechercheAuto", true),
         )
         val mode = if (auto) "Pic auto" else if (cfg.sidePlacement) "Codex 2" else "référence 16/12"
-        SessionLog.ev("pilote", "SurfCam Codex 4 · $mode · recentrage $recenter · balayage $sweep · clips seuls=${options.clipsOnly}")
+        SessionLog.ev("pilote", "SurfCam Codex 4 corrigée · $mode · recherche ${if (auto) cfg.autoSearch else cfg.smartSearch} · recentrage $recenter · balayage $sweep · clips seuls=${options.clipsOnly}")
         return cfg
     }
 

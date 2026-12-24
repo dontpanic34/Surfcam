@@ -78,6 +78,7 @@ class ReplayJournalTest {
                 "smartSearch" -> dirCfg.copy(smartSearch = v.toBoolean())
                 "sidePlacement" -> dirCfg.copy(sidePlacement = v.toBooleanStrict())
                 "autoPeak" -> dirCfg.copy(autoPeak = v.toBooleanStrict())
+                "autoSearch" -> dirCfg.copy(autoSearch = v.toBooleanStrict())
                 else -> error("réglage inconnu : $k")
             }
         }

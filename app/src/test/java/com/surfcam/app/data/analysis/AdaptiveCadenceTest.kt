@@ -31,6 +31,15 @@ class AdaptiveCadenceTest {
         assertTrue(guard.selectFast(15 * 750_000L, false, false))
     }
 
+    @Test fun slowStartDoesNotLockTheFastModel() {
+        val guard = AdaptiveCadence(warmupUs = 20_000_000L)
+        var us = 5_000_000_000L
+        repeat(20) { assertFalse(guard.selectFast(us, false, false)); us += 900_000L } // 18 s lentes au démarrage
+        repeat(60) { assertFalse(guard.selectFast(us, false, false)); us += 500_000L } // puis cadence normale
+        repeat(8) { guard.selectFast(us, false, false); us += 900_000L }
+        assertTrue(guard.fast) // un vrai ralentissement ensuite bascule toujours
+    }
+
     @Test fun ignoresIntentionalSlowingAndClockReset() {
         val guard = AdaptiveCadence()
         repeat(20) { assertFalse(guard.selectFast(it * 1_000_000L, false, true)) }

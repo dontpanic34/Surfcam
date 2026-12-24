@@ -179,7 +179,7 @@ class AnalysisPipeline(
     // Garde de vitesse (fil d'analyse seulement) : si le modèle de guet est trop lent sur ce téléphone, le rapide le remplace
     // pendant WATCH_RETRY_MS, puis on réessaie. Une image toutes les deux secondes ferait rater des départs.
     private val watchTimesMs = ArrayDeque<Long>()
-    private val adaptive = if (detectorMode == com.surfcam.app.data.engine.DetectorMode.AUTO) AdaptiveCadence() else null
+    private val adaptive = if (detectorMode == com.surfcam.app.data.engine.DetectorMode.AUTO) AdaptiveCadence(warmupUs = 20_000_000L) else null
     private var watchBlockedUntilMs = 0L
     private var lastModel: OnnxPersonDetector? = null
 

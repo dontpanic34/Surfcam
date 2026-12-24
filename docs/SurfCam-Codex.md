@@ -1,4 +1,14 @@
-# SurfCam Codex 4 · Détection automatique
+# SurfCam Codex 4 corrigée · Détection automatique
+
+## Corrections ajoutées à Codex 4 (versionCode 5)
+
+- **Session entière** gardée par défaut, avec sa pastille sur l'écran de tournage. Le préréglage ×5 n'y touche plus.
+  Sous 6 Go libres sur le téléphone, seule la session entière s'arrête : la place restante est pour les clips.
+- **Pic auto cherche** : personne en vue depuis 30 s, un tour des places voisines (4 s par arrêt, 25° au plus, sans sortir de
+  la zone tracée), puis retour et 1 min de repos. Une vague ou un départ possible l'interrompt. Réglable dans la carte du gimbal
+  (`autoSearch` sur le banc).
+- **Détecteur Auto** : les 20 premières secondes ne comptent plus pour choisir le modèle rapide. Le temps par image est affiché
+  en attente et dans le résumé de fin.
 
 Cette édition expérimentale reprend le commit `192b50e`. Son identifiant Android est
 `com.surfcam.codex`. Les vidéos vont dans `Movies/CodexSurfCam` et les rapports dans
@@ -25,12 +35,9 @@ Les modes Précis seul et Rapide seul permettent de forcer chaque modèle.
 
 ## Filmer automatiquement
 
-Sur une installation neuve, la caméra propose **✓ Clips ×5** et **Pic auto**.
-Une mise à jour conserve les choix de stockage. Toucher **Passer aux clips ×5**
-pour désactiver la session complète et le témoin large, garder le détecteur et la qualité
-choisis et remettre le vrai ×5, le suivi de tous, le recentrage sans balayage et Pic auto.
-Les clips rejetés restent récupérables séparément. Pour les essais où il faut
-vérifier les vagues manquées, réactiver « Garder toute la session » dans les réglages.
+Sur une installation neuve, la caméra propose **✓ Essai ×5 prêt**, **Pic auto** et **Session entière : oui**.
+La pastille orange **À régler** remet le vrai ×5, le recentrage sans balayage et Pic auto, sans changer la session entière,
+le détecteur ni la qualité. Les clips rejetés restent récupérables séparément.
 
 1. Connecter la nacelle, viser le groupe et lancer la session. Si une zone est tracée,
    son centre et ses limites servent de référence pour l'attente.

@@ -113,6 +113,11 @@ data class DirectorConfig(
     /** Essai Codex en mode tout le monde. Désactivé par défaut pour les rejeux de référence. */
     val sidePlacement: Boolean = false,
     val autoPeak: Boolean = false,
+    /** « Pic auto » : personne en vue depuis [autoSearchAfterUs] → un tour court des places voisines ([PeakSearch]), puis repos [searchRestUs]. */
+    val autoSearch: Boolean = true,
+    val autoSearchAfterUs: Long = 30_000_000,
+    val autoSearchDwellUs: Long = 4_000_000,
+    val autoSearchStep: Double = 0.5,
 )
 
 /** Ce que le pilote demande à l'appli pour cette image. */
@@ -168,6 +173,7 @@ class Director(
     private var groupDeg: Double? = null
     private val side = SidePlacement()
     private val waitingGroup = WaitingGroup()
+    private val peakSearch = PeakSearch(config.autoSearchAfterUs, config.searchRestUs, config.autoSearchDwellUs, config.autoSearchStep)
     private var userZoneCentre: Double? = null
     private var sideMoves = 0
     /** Dernière place vue (azimut) et instant, par piste : la mémoire du line-up. */
@@ -282,6 +288,7 @@ class Director(
         val now = frame.timeUs
         if (zoomLocked || !config.recenterOnGroup) side.reset()
         val auto = config.autoPeak && config.recenterOnGroup
+        if (zoomLocked) peakSearch.interrupt()
         if (!auto && config.lineupMemoryUs > 0) {
             for (t in tracks) if (t.isVisibleAt(now)) lineup[t.id] = t.azimuthDeg to now
             lineup.entries.removeIf { now - it.value.second > config.lineupMemoryUs }
@@ -346,6 +353,12 @@ class Director(
             val centre = if (zone != null) userZoneCentre ?: peak.peakDeg else peak.peakDeg
             val limit = minOf(zone ?: config.recenterMaxDeg, config.recenterMaxDeg)
             val goal = waitingGroup.target(now, hfov, centre, limit, seenNow.map { it.azimuthDeg })
+            if (config.autoSearch) {
+                val inZone = seenNow.map { it.azimuthDeg }.filter { abs(it - centre) <= limit }
+                peakSearch.target(now, hfov, goal, centre, limit, inZone, waitingGroup.lastKnown(now), waitingGroup.confirmedUs == now)?.let { deg ->
+                    return aimAt(now, heading, deg, 0.0, hfov, GimbalStyle.REPOSITION, null, "Pic auto · recherche (%+.0f° du pic)".format(deg - peak.peakDeg))
+                }
+            }
             val note = if (abs(goal - heading) > 0.05 * hfov) "Pic auto · retour au groupe" else "Pic auto · en attente"
             return aimAt(now, heading, goal, 0.0, hfov, GimbalStyle.REPOSITION, null, note)
         }
@@ -465,7 +478,7 @@ class Director(
     fun cameramanReport(): String {
         val share = if (waitUs > 0) 100.0 * framedUs / waitUs else 0.0
         return "surfeurs dans le cadre %.0f %% du temps d'attente (%.0f min sur %.0f) · %d replacement(s) sur le groupe · %d recherche(s), %d réussie(s)"
-            .format(share, framedUs / 6e7, waitUs / 6e7, repositions + waitingGroup.moves, searches, searchesFound)
+            .format(share, framedUs / 6e7, waitUs / 6e7, repositions + waitingGroup.moves, searches + peakSearch.searches, searchesFound + peakSearch.found)
             .plus(if (config.autoPeak) " · Pic auto" else "")
             .plus(if (config.sidePlacement) " · $sideMoves correction(s) latérale(s) Codex" else "")
     }

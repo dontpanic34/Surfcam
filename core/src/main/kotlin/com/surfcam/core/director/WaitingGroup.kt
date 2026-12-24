@@ -9,15 +9,22 @@ internal class WaitingGroup {
     private val history = ArrayDeque<Sight>()
     private val places = ArrayList<Pair<Double, Long>>()
     private var saved: Double? = null
-    private var confirmedUs = 0L
+    /** Dernière image où une position du groupe a été confirmée. */
+    var confirmedUs = Long.MIN_VALUE
+        private set
     private var changedUs = 0L
     var moves = 0
         private set
+    private var old: Double? = null
+
+    /** Dernière place connue du groupe, même oubliée comme place d'attente : premier arrêt d'une recherche. */
+    fun lastKnown(now: Long): Double? = (saved ?: old)?.takeIf { now - confirmedUs <= 600_000_000L }
 
     fun reset() {
         history.clear()
         places.clear()
         saved = null
+        old = null
     }
 
     fun target(now: Long, width: Double, peak: Double, limit: Double, seen: List<Double>): Double {
@@ -25,7 +32,10 @@ internal class WaitingGroup {
         val radius = 0.04 * width
         while (history.isNotEmpty() && now - history.first().us > 5_000_000L) history.removeFirst()
         places.removeAll { now - it.second > 12_000_000L || abs(it.first - peak) > limit }
-        if (saved != null && now - confirmedUs > 90_000_000L) saved = null
+        if (saved != null && now - confirmedUs > 90_000_000L) {
+            old = saved
+            saved = null
+        }
         val previous = (saved ?: peak).coerceIn(peak - limit, peak + limit)
         val visible = seen.filter { abs(it - peak) <= limit }
         if (visible.isEmpty()) return previous

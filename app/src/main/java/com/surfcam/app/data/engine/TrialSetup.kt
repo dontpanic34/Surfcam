@@ -28,7 +28,7 @@ object TrialSetup {
 
     fun ready(context: Context, o: SessionOptions): Boolean {
         val g = gimbal(context)
-        return o.trueFive && o.clipsOnly && !o.tryDual && o.subject == Subject.EVERYONE &&
+        return o.trueFive && !o.wideWitness && !o.tryDual && o.subject == Subject.EVERYONE &&
             g.getBoolean("recentrage", true) && !g.getBoolean("balayage", false)
     }
 
@@ -52,6 +52,6 @@ object TrialSetup {
         val store = OptionsStore(context)
         store.save(apply(context, store.load()).copy(detector = DetectorMode.AUTO))
         setCameraman(context, true)
-        p.edit().putBoolean("essaiCameramanV1", true).apply()
+        p.edit().putBoolean("essaiCameramanV1", true).putBoolean("sessionEntiereV1", true).apply()
     }
 }

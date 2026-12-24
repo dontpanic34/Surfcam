@@ -187,6 +187,14 @@ fun GimbalCard() {
             }
             androidx.compose.material3.Switch(checked = recenter, onCheckedChange = { recenter = it; prefs.edit().putBoolean("recentrage", it).apply() })
         }
+        var autoSearch by remember { mutableStateOf(prefs.getBoolean("rechercheAuto", true)) }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(Modifier.weight(1f)) {
+                Text("Pic auto : chercher les surfeurs", color = SurfColors.Foam, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                Text("Personne en vue depuis 30 s → un tour rapide des places voisines (4 s par arrêt), puis retour et 1 min de repos. Une vague interrompt la recherche.", color = SurfColors.Muted, fontSize = 11.sp)
+            }
+            androidx.compose.material3.Switch(checked = autoSearch, onCheckedChange = { autoSearch = it; prefs.edit().putBoolean("rechercheAuto", it).apply() })
+        }
         var sweepOn by remember { mutableStateOf(prefs.getBoolean("balayage", false)) }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Column(Modifier.weight(1f)) {
